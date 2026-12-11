@@ -99,8 +99,7 @@ def train(cfg: dict) -> str:
             print(f"early stop at epoch {epoch}")
             break
 
-    name = "crnn.pt" if rc["head"] == "ctc" and rc["use_lstm"] else f"crnn_{rc['head']}{'' if rc['use_lstm'] else '_convonly'}.pt"
-    out = publish(run / "best.pt", cfg["paths"]["weights_dir"], name)
+    out = publish(run / "best.pt", cfg["paths"]["weights_dir"], rc.get("weights_name", "crnn.pt"))
     print(f"best val plate acc {stopper.best:.4f}; weights -> {out}; run -> {run}")
     return str(run)
 

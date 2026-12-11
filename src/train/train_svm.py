@@ -133,7 +133,7 @@ def train(cfg: dict, linear: bool = False) -> str:
     (run / "svm_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     model_path = run / "hog_svm.joblib"
     rec.save(model_path)
-    weights = Path(cfg["paths"]["weights_dir"]) / ("hog_svm_linear.joblib" if linear else "hog_svm.joblib")
+    weights = Path(cfg["paths"]["weights_dir"]) / sc.get("weights_name", "hog_svm.joblib")
     rec.save(weights)
     print(f"weights -> {weights}; run -> {run}")
     return str(run)

@@ -57,12 +57,14 @@ crnn:
   num_workers: 4
   beam_width: 5
   amp: true
+  weights_name: crnn.pt   # ablation runs publish under another name
 
 svm:
   train_plates: 20000          # stratified subset if 40000 x 7 characters is too slow for SVC
   val_plates: 4000             # val plates used for the grid search
   max_per_class: 3000          # cap characters per class (risk: SVC on ~280k characters is slow)
   n_jobs: -1
+  weights_name: hog_svm.joblib
   char_size: [40, 20]          # H, W of a segmented character
   hog_cell: [5, 5]
   hog_orientations: 9
