@@ -30,3 +30,21 @@ def test_evaluate_val_then_test(trained):
     assert (out / "e7_rejection.csv").exists() and (out / "e4_val_test_gap.csv").exists()
     with pytest.raises(SystemExit):
         evaluate(trained, "test", workers=0, open_test=True)   # opened once only
+
+
+def test_figures(trained):
+    from src.eval import figures
+
+    evaluate(trained, "val", workers=0)
+    out = Path(trained["paths"]["figures_dir"])
+    out.mkdir(parents=True, exist_ok=True)
+    res = out.parent / "results" / "val"
+    figures.loss_curves(Path(trained["paths"]["runs_dir"]), out)
+    figures.copy_svm_heatmaps(Path(trained["paths"]["runs_dir"]), out)
+    assert figures.results_table(res, out) is not None
+    figures.confusion_plots(res, out)
+    figures.coverage_plot(res, out, trained)
+    figures.qualitative_grid(res, out, trained, "val")
+    for f in ("loss_locnet.png", "loss_crnn.png", "results_table.png", "confusion_crnn.png", "coverage.png",
+              "qualitative.jpg", "svm_grid_alnum.png"):
+        assert (out / f).exists(), f
