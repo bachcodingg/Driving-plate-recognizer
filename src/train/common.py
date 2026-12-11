@@ -12,17 +12,23 @@ def device() -> torch.device:
 
 
 class EarlyStopping:
-    """Stop when the monitored metric has not improved for `patience` epochs (higher is better)."""
+    """Stop when the monitored score has not improved for `patience` epochs (higher is better).
+
+    `score` may be a tuple compared lexicographically, e.g. (val_plate_acc, -val_loss): CTC
+    training sits at 0% plate accuracy for the first epochs while the loss still falls, and a
+    plain accuracy monitor would stop it during that plateau.
+    """
 
     def __init__(self, patience: int):
         self.patience = patience
-        self.best = -float("inf")
+        self.best = None
         self.bad = 0
 
-    def step(self, value: float) -> bool:
+    def step(self, score) -> bool:
         """Returns True if this is a new best."""
-        if value > self.best:
-            self.best, self.bad = value, 0
+        key = score if isinstance(score, tuple) else (score,)
+        if self.best is None or key > self.best:
+            self.best, self.bad = key, 0
             return True
         self.bad += 1
         return False

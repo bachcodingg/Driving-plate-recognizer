@@ -89,7 +89,7 @@ def train(cfg: dict) -> str:
             running += loss.item() * len(x)
             n += len(x)
         val = evaluate(model, val_dl, dev, rc["head"])
-        improved = stopper.step(val["plate_acc"])
+        improved = stopper.step((val["plate_acc"], -val["loss"]))
         log.log(epoch=epoch, train_loss=running / max(n, 1), val_loss=val["loss"], val_plate_acc=val["plate_acc"],
                 lr=sched.get_last_lr()[0], seconds=time.time() - t0)
         print(f"epoch {epoch}: train {running / max(n, 1):.4f} val {val}")
@@ -100,7 +100,7 @@ def train(cfg: dict) -> str:
             break
 
     out = publish(run / "best.pt", cfg["paths"]["weights_dir"], rc.get("weights_name", "crnn.pt"))
-    print(f"best val plate acc {stopper.best:.4f}; weights -> {out}; run -> {run}")
+    print(f"best val plate acc {stopper.best[0]:.4f}; weights -> {out}; run -> {run}")
     return str(run)
 
 

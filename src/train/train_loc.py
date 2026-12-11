@@ -78,7 +78,7 @@ def train(cfg: dict) -> str:
             break
 
     out = publish(run / "best.pt", cfg["paths"]["weights_dir"], "locnet.pt")
-    print(f"best val IoU {stopper.best:.4f}; weights -> {out}; run -> {run}")
+    print(f"best val IoU {stopper.best[0]:.4f}; weights -> {out}; run -> {run}")
     return str(run)
 
 
