@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Data (images are never committed; split CSVs are)
+data/raw/
+data/cache/
+data/CCPD2019/
+data/CCPD2020/
+*.jpg
+!app/samples/*.jpg
+
+# Training outputs
+runs/
+checkpoints/
+*.pt
+*.pth
+*.joblib
+!weights/.gitkeep
+
+# Fonts are downloaded by scripts/download_font.py
+app/fonts/*.otf
+app/fonts/*.ttf
+
+# Notebooks / IDE
+.ipynb_checkpoints/
+.vscode/
+.idea/
+.DS_Store

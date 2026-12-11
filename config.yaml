@@ -1,0 +1,79 @@
+# Single source of truth for paths, seeds and hyperparameters.
+# Every training run copies this file (plus the git hash) into its run folder.
+
+seed: 42
+
+paths:
+  ccpd_root: data/CCPD2019          # extracted CCPD2019 archive (contains ccpd_base/, splits/, ...)
+  ccpd_green_root: data/CCPD2020    # extracted CCPD2020 (green / new-energy plates)
+  splits_dir: data/splits           # frozen CSVs, committed to git
+  cache_dir: data/cache             # warped-crop cache (not committed)
+  runs_dir: runs                    # one sub-folder per training run
+  weights_dir: weights              # final weights used by evaluation and the GUI
+  figures_dir: reports/figures
+  font: app/fonts/NotoSansSC-Regular.otf
+
+split:
+  train_size: 40000    # drop to 20000 if GPU time is tight (decided in week 1, never later)
+  val_size: 8000
+  test_per_subset: 2000
+  test_subsets: [db, blur, fn, rotate, tilt, challenge]
+  ood_size: 500        # CCPD-Green, used once in week 5 (E9)
+
+preprocess:
+  loc_size: [256, 416]     # H, W of the LocNet input
+  crop_size: [48, 160]     # H, W of the warped plate
+  # Filled in by `make stats` (fitted on train only); ImageNet-like defaults until then.
+  mean: [0.45, 0.45, 0.45]
+  std: [0.25, 0.25, 0.25]
+
+augment:
+  enabled: true
+  brightness: 0.4
+  contrast: 0.4
+  gamma_range: [0.5, 1.6]     # low-light gamma (DB)
+  blur_prob: 0.3              # Gaussian / motion blur (Blur)
+  max_rotation_deg: 15        # Rotate
+  perspective_jitter: 0.06    # Tilt
+  corner_jitter_px: 4         # imperfect localization before warping
+
+locnet:
+  channels: [32, 64, 96, 128, 192, 256]
+  dropout: 0.3
+  lr: 1.0e-3
+  epochs: 30
+  batch_size: 64
+  patience: 5
+  num_workers: 4
+
+crnn:
+  head: ctc            # ctc | multihead (7 parallel softmax heads, fallback / ablation)
+  use_lstm: true       # false = conv-only ablation
+  lstm_hidden: 128
+  lr: 1.0e-3
+  epochs: 40
+  batch_size: 128
+  patience: 6
+  num_workers: 4
+  beam_width: 5
+  amp: true
+
+svm:
+  train_plates: 20000          # stratified subset if 40000 x 7 characters is too slow for SVC
+  char_size: [40, 20]          # H, W of a segmented character
+  hog_cell: [5, 5]
+  hog_orientations: 9
+  pca_variance: 0.95           # null disables PCA (ablation)
+  grid:
+    C: [1, 10, 100]
+    gamma: [scale, 1.0e-3, 1.0e-2]
+
+eval:
+  iou_threshold: 0.7
+  bootstrap_samples: 2000
+  latency_runs: 200
+  targets:
+    accepted_accuracy: 0.98
+    coverage: 0.85
+    latency_p95_ms: 100
+    model_size_mb: 20
