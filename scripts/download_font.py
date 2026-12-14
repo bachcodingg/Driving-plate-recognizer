@@ -7,7 +7,7 @@ from __future__ import annotations
 import sys
 import urllib.request
 from pathlib import Path
-
+"""the exact link""" 
 URL = "https://github.com/notofonts/noto-cjk/raw/main/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf"
 DEST = Path(__file__).resolve().parents[1] / "app" / "fonts" / "NotoSansSC-Regular.otf"
 
