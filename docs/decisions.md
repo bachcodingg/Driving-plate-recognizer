@@ -5,6 +5,21 @@ Format: date, decision, why, who was there.
 
 ---
 
+## 2026-12-14: Train on Kaggle, data from a checksummed Hugging Face mirror
+
+- **Decision:** All training and evaluation runs on a Kaggle T4 in two stages (`scripts/kaggle/pipeline.sh train`, then `final`). CCPD2019 and CCPD2020 are downloaded inside the Kaggle session from Hugging Face mirrors and checked against their SHA-256.
+- **Why:** The official Google Drive link refuses automated downloads ("too many users"). The CCPD2019 archive is byte-identical (13,164,924,944 bytes, SHA-256 `e4fd23c9…cb44e`) in two independent mirrors. The laptop (4 GB GPU, 16 GB RAM) ran out of memory during the local download and the CUDA install.
+
+## 2026-12-14: Ablations and the test run happen in stage 2, after the validation results are checked
+
+- **Decision:** Stage 1 trains the three models and freezes the thresholds on val. Stage 2 runs the E5 ablations (validation only, published under other weight names) and then opens test and CCPD-Green once.
+- **Why:** The main models must be frozen and their validation results reviewed before the test set is opened. Ablations never touch `weights/crnn.pt`, `weights/hog_svm.joblib` or the thresholds.
+
+## 2026-12-14: Figures are written per split and from the published runs only
+
+- **Decision:** `src.eval.figures` writes to `reports/figures/<split>/`, and loss curves / SVM heatmaps come from the latest run whose weights were published under the main name.
+- **Why:** Otherwise the test figures overwrite the validation figures, and the newest ablation run (conv-only CRNN, no-PCA SVM) would be plotted instead of the evaluated model.
+
 ## 2026-12-11: Repo skeleton follows the project plan layout
 
 - **Decision:** Code lives in `src/` (data, models, train, eval), GUI in `app/`, tests in `tests/`. All scripts run as modules from the repo root (`python -m src.train.train_loc`).

@@ -73,6 +73,11 @@ class _Crops(Dataset):
         return gt, loc
 
 
+def _transpose(batch):
+    """Collate (gt, loc) pairs into two tuples. Module-level so Windows workers can pickle it."""
+    return tuple(zip(*batch))
+
+
 def localize_all(reader: PlateReader, df, root, cfg, workers: int, dev) -> tuple[np.ndarray | None, np.ndarray]:
     dl = DataLoader(_LocInput(df, root, cfg, run_hsv=True), batch_size=64, num_workers=workers)
     loc, hsv = [], []
@@ -208,7 +213,7 @@ def evaluate(cfg: dict, split: str, workers: int = 4, open_test: bool = False, f
     # ---- crops
     size = tuple(cfg["preprocess"]["crop_size"])
     dl = DataLoader(_Crops(df, root, loc_corners, size), batch_size=64, num_workers=workers,
-                    collate_fn=lambda b: tuple(zip(*b)))
+                    collate_fn=_transpose)
     gt_crops, loc_crops = [], []
     for g, l in tqdm(dl, desc="warp"):
         gt_crops += list(g)

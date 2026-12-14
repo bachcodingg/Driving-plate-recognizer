@@ -2,9 +2,9 @@
 
     python -m src.eval.figures --split test
 
-Writes to reports/figures/:
+Writes to reports/figures/<split>/ (so the test run does not overwrite the val figures):
   loss_locnet.png, loss_crnn.png        train/val loss (+ val accuracy for the CRNN)
-  svm_grid_<group>.png                  copied from the latest SVM run
+  svm_grid_<group>.png                  copied from the SVM run behind weights/hog_svm.joblib
   results_table.md / results_table.png  model x subset full-plate accuracy with 95% CI
   confusion_<model>.png                 letters + digits confusion matrices
   coverage.png                          accuracy vs coverage, targets marked
@@ -23,6 +23,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+import yaml  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
 
 from ..data.dataset import image_root, load_image  # noqa: E402
@@ -33,9 +34,23 @@ SUBSET_ORDER = ["all", "base", "db", "blur", "fn", "rotate", "tilt", "challenge"
 MODEL_NAMES = {"crnn": "CRNN (A)", "svm": "HOG-SVM (B)", "crnn_greedy": "CRNN greedy"}
 
 
+# Ablation runs publish under another weights_name; figures must show the published models.
+DEFAULT_WEIGHTS = {"crnn": "crnn.pt", "svm": "hog_svm.joblib"}
+
+
+def _is_main_run(run: Path) -> bool:
+    section = run.name.split("-")[0]
+    if section not in DEFAULT_WEIGHTS or not (run / "config.yaml").exists():
+        return True
+    cfg = yaml.safe_load((run / "config.yaml").read_text(encoding="utf-8")) or {}
+    default = DEFAULT_WEIGHTS[section]
+    return cfg.get(section, {}).get("weights_name", default) == default
+
+
 def latest_run(runs_dir: Path, prefix: str) -> Path | None:
+    """Latest finished run with this prefix whose weights were published as the main model."""
     runs = sorted(runs_dir.glob(f"{prefix}-*"))
-    runs = [r for r in runs if (r / "log.jsonl").exists() or (r / "svm_summary.json").exists()]
+    runs = [r for r in runs if ((r / "log.jsonl").exists() or (r / "svm_summary.json").exists()) and _is_main_run(r)]
     return runs[-1] if runs else None
 
 
@@ -194,9 +209,9 @@ def main() -> None:
     ap.add_argument("--split", default="val", choices=["val", "test", "ood"])
     args = ap.parse_args()
     cfg = load_config(args.config)
-    out = Path(cfg["paths"]["figures_dir"])
+    out = Path(cfg["paths"]["figures_dir"]) / args.split
     out.mkdir(parents=True, exist_ok=True)
-    res_dir = out.parent / "results" / args.split
+    res_dir = out.parent.parent / "results" / args.split
 
     loss_curves(Path(cfg["paths"]["runs_dir"]), out)
     copy_svm_heatmaps(Path(cfg["paths"]["runs_dir"]), out)

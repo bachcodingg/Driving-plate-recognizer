@@ -7,11 +7,14 @@ __pycache__/
 venv/
 
 # Data (images are never committed; split CSVs are)
-data/raw/
-data/cache/
-data/CCPD2019/
-data/CCPD2020/
-data/synthetic/
+# (no trailing slash: on Kaggle these are symlinks, not folders)
+data/raw
+data/cache
+data/CCPD2019
+data/CCPD2020
+data/synthetic
+data/_downloads
+build/
 *.jpg
 !app/samples/*.jpg
 
