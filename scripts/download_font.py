@@ -1,7 +1,4 @@
-"""Download Noto Sans SC (SIL Open Font License) into app/fonts/.
 
-    python scripts/download_font.py
-"""
 from __future__ import annotations
 
 import sys
