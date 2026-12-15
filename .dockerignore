@@ -9,3 +9,5 @@ docs
 **/__pycache__
 .pytest_cache
 *.zip
+.venv
+build

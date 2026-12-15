@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 import streamlit as st
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -86,7 +86,7 @@ def show_reading(title: str, r: Reading | None, conf_label: str) -> None:
         st.dataframe({"char": chars[: len(r.char_conf)], "confidence": [round(c, 3) for c in r.char_conf]},
                      hide_index=True, width="stretch")
     if r.extra.get("segmentation_fallback"):
-        st.caption("Segmentation fell back to the fixed 7-slot layout.")
+        st.caption("Segmentation check: the projection profile disagrees with the fitted plate layout.")
 
 
 def main() -> None:
@@ -113,7 +113,8 @@ def main() -> None:
     if src == "upload":
         f = st.file_uploader("plate image", type=["jpg", "jpeg", "png"])
         if f is not None:
-            image = np.array(Image.open(io.BytesIO(f.read())).convert("RGB"))
+            # phone photos store their rotation in EXIF; apply it so the plate is upright
+            image = np.array(ImageOps.exif_transpose(Image.open(io.BytesIO(f.read()))).convert("RGB"))
     elif samples:
         choice = st.selectbox("sample", samples, format_func=lambda p: p.name[:40])
         image = np.array(Image.open(choice).convert("RGB"))

@@ -107,6 +107,27 @@ elif [ "$STAGE" = "svm" ]; then
 elif [ "$STAGE" = "final" ]; then
   restore_previous
 
+  step "warped-crop cache (the CRNN ablations train from it)"
+  python -m src.train.cache --splits train val
+
+  step "LocNet again, whole cosine schedule (stage 1 early-stopped at epoch 10)"
+  [ -f weights/locnet_es.pt ] || cp weights/locnet.pt weights/locnet_es.pt
+  python -m src.train.train_loc --set locnet.weights_name=locnet_full.pt
+
+  step "keep the LocNet with the higher validation IoU"
+  python - <<'PY'
+import shutil, torch
+best = {n: torch.load(f"weights/{n}", map_location="cpu", weights_only=False)["val"]["iou"]
+        for n in ("locnet_es.pt", "locnet_full.pt")}
+pick = max(best, key=best.get)
+print({k: round(v, 4) for k, v in best.items()}, "->", pick)
+shutil.copy2(f"weights/{pick}", "weights/locnet.pt")
+PY
+
+  step "validation evaluation again: LocNet may have changed, thresholds re-frozen on val"
+  python -m src.eval.evaluate --split val
+  python -m src.eval.figures --split val
+
   step "E5 ablations (validation only; separate weights, main models untouched)"
   python -m src.train.train_crnn --set augment.enabled=false crnn.weights_name=crnn_noaug.pt
   python -m src.train.train_crnn --set crnn.head=multihead crnn.weights_name=crnn_7head.pt
@@ -114,7 +135,7 @@ elif [ "$STAGE" = "final" ]; then
   python -m src.train.train_svm --set svm.pca_variance=null svm.weights_name=hog_svm_nopca.joblib
   python -m src.eval.ablations
 
-  step "TEST SET, opened once (models and thresholds frozen in stage 1)"
+  step "TEST SET, opened once (models and thresholds frozen on val above)"
   python -m src.eval.evaluate --split test --open-test-set
   python -m src.eval.figures --split test
 

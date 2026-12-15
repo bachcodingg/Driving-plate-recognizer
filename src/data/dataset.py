@@ -33,10 +33,15 @@ def image_root(cfg: dict, split: str) -> Path:
     return Path(cfg["paths"]["ccpd_green_root" if split == "ood" else "ccpd_root"])
 
 
-def load_image(path: str | Path) -> np.ndarray:
-    """Read an image as RGB uint8. Uses imdecode so non-ASCII paths work on Windows."""
+def load_image(path: str | Path, reduce: int = 1) -> np.ndarray:
+    """Read an image as RGB uint8. Uses imdecode so non-ASCII paths work on Windows.
+
+    ``reduce=2`` decodes at half size (JPEG DCT scaling), about twice as fast; used for LocNet
+    training only, where the image is shrunk to 256 x 416 anyway.
+    """
     data = np.fromfile(str(path), dtype=np.uint8)
-    img = cv2.imdecode(data, cv2.IMREAD_COLOR)
+    flags = {1: cv2.IMREAD_COLOR, 2: cv2.IMREAD_REDUCED_COLOR_2, 4: cv2.IMREAD_REDUCED_COLOR_4}[reduce]
+    img = cv2.imdecode(data, flags)
     if img is None:
         raise FileNotFoundError(path)
     return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
@@ -50,7 +55,14 @@ def to_tensor(img: np.ndarray, mean, std) -> torch.Tensor:
 
 
 class LocDataset(Dataset):
-    """Full image -> (3 x 256 x 416 tensor, 8 normalized corner coordinates)."""
+    """Full image -> (3 x 256 x 416 tensor, 8 normalized corner coordinates).
+
+    Training images are decoded at half size and the photometric augmentation runs after the
+    resize to 256 x 416. Augmenting the full 720 x 1160 image cost about 80 ms per sample
+    (14 min per epoch on Kaggle's 4 CPUs); this order costs about 7 ms. The geometric
+    augmentation still runs before the (anisotropic) resize, so rotations stay rotations.
+    Validation and inference keep the full-size decode.
+    """
 
     def __init__(self, cfg: dict, split: str, train: bool = False, df: pd.DataFrame | None = None):
         self.cfg = cfg
@@ -67,15 +79,20 @@ class LocDataset(Dataset):
 
     def __getitem__(self, i: int):
         row = self.df.iloc[i]
-        img = load_image(self.root / row["path"])
         corners = corners_from_row(row)
-        if self.train:
-            rng = np.random.default_rng((self.seed, self.epoch, i))
-            img, corners = augment.geometric_full(img, corners, self.cfg["augment"], rng)
-            img = augment.photometric(img, self.cfg["augment"], rng)
-        h0, w0 = img.shape[:2]
-        target = normalize_corners(corners, w0, h0)
+        if not self.train:
+            img = load_image(self.root / row["path"])
+            target = normalize_corners(corners, img.shape[1], img.shape[0])
+            img = cv2.resize(img, (self.w, self.h), interpolation=cv2.INTER_AREA)
+            return to_tensor(img, self.mean, self.std), torch.from_numpy(target)
+
+        rng = np.random.default_rng((self.seed, self.epoch, i))
+        img = load_image(self.root / row["path"], reduce=2)
+        corners = corners * np.float32(0.5)   # half-size decode; exact for even sizes (CCPD: 720 x 1160)
+        img, corners = augment.geometric_full(img, corners, self.cfg["augment"], rng)
+        target = normalize_corners(corners, img.shape[1], img.shape[0])
         img = cv2.resize(img, (self.w, self.h), interpolation=cv2.INTER_AREA)
+        img = augment.photometric(img, self.cfg["augment"], rng)
         return to_tensor(img, self.mean, self.std), torch.from_numpy(target)
 
 

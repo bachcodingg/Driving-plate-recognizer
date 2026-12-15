@@ -5,6 +5,11 @@ Format: date, decision, why, who was there.
 
 ---
 
+## 2026-12-15: LocNet is retrained over the whole cosine schedule; the better of the two on val is kept
+
+- **Decision:** In stage `final`, LocNet is trained again with `locnet.patience=30` (the full 30-epoch cosine schedule, best val-IoU epoch kept). The stage-1 model is kept as `weights/locnet_es.pt`, the new one as `weights/locnet_full.pt`, and whichever has the higher validation IoU becomes `weights/locnet.pt`. Validation is then re-evaluated and the thresholds re-frozen before the test set is opened. Training images are now decoded at half size and photometric augmentation runs after the resize to 256 x 416; validation and inference are unchanged.
+- **Why:** Stage 1 stopped at epoch 10 (patience 5) while the learning rate was still ~75% of its peak, and val IoU was still swinging between 0.60 and 0.85 from epoch to epoch. Localization causes most of the CRNN's end-to-end errors (val 99.8% on ground-truth crops vs 98.5% on LocNet crops; 17 of 30 inspected failures). The full schedule was too slow before: augmenting the 720 x 1160 image took ~80 ms per sample (14 min per epoch); the new order takes ~7 ms with the same corner targets (`tests/test_dataset.py`). The choice between the two models uses validation only.
+
 ## 2026-12-15: Model B segments with the plate template fitted to the projection profile
 
 - **Decision:** `src/models/segment.py` now fits the standard plate layout (7 x 45 mm characters, 12 mm gaps, 34 mm after the second character) to the vertical projection profile: a global shift and scale that put the most ink in the character slots and the least in the gaps, then +-2 px per slot. The first, merge/split version stays available as `svm.segmentation=projection` and its model is kept as `weights/hog_svm_projection.joblib` for the E5 table. Model B is retrained (stage `svm`) and the val thresholds are re-frozen. The test set was not opened.

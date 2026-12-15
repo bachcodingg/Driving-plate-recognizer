@@ -40,6 +40,23 @@ def crnn_runs(runs_dir: Path) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def locnet_runs(runs_dir: Path) -> pd.DataFrame:
+    rows = []
+    for run in sorted(runs_dir.glob("locnet-*")):
+        if not (run / "log.jsonl").exists():
+            continue
+        cfg = yaml.safe_load((run / "config.yaml").read_text(encoding="utf-8"))
+        log = pd.read_json(run / "log.jsonl", lines=True)
+        best = log.loc[log["val_iou"].idxmax()]
+        rows.append({
+            "run": run.name, "patience": cfg["locnet"]["patience"], "epochs_run": len(log),
+            "best_epoch": int(best["epoch"]), "best_val_iou": float(best["val_iou"]),
+            "best_val_acc@0.7": float(best["val_acc"]),
+            "weights": cfg["locnet"].get("weights_name", "locnet.pt"),
+        })
+    return pd.DataFrame(rows)
+
+
 def svm_runs(runs_dir: Path) -> pd.DataFrame:
     rows = []
     for run in sorted(runs_dir.glob("svm*")):
@@ -64,7 +81,9 @@ def main() -> None:
     runs = Path(cfg["paths"]["runs_dir"])
     out = Path(cfg["paths"]["figures_dir"]).parent / "results" / "val"
     out.mkdir(parents=True, exist_ok=True)
-    c, s = crnn_runs(runs), svm_runs(runs)
+    c, s, l = crnn_runs(runs), svm_runs(runs), locnet_runs(runs)
+    l.to_csv(out / "e5_ablations_locnet.csv", index=False)
+    print("LocNet runs:\n", l.to_string(index=False) if len(l) else "none", "\n")
     c.to_csv(out / "e5_ablations_crnn.csv", index=False)
     s.to_csv(out / "e5_ablations_svm.csv", index=False)
     print("CRNN runs:\n", c.to_string(index=False) if len(c) else "none")

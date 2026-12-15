@@ -43,8 +43,9 @@ locnet:
   lr: 1.0e-3
   epochs: 30
   batch_size: 64
-  patience: 5
+  patience: 30         # run the whole cosine schedule; the best val-IoU epoch is kept (stage 1 stopped at epoch 10 with patience 5)
   num_workers: 4
+  weights_name: locnet.pt
 
 crnn:
   head: ctc            # ctc | multihead (7 parallel softmax heads, fallback / ablation)

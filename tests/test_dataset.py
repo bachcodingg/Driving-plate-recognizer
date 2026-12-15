@@ -40,3 +40,18 @@ def test_augment_is_deterministic_and_keeps_shape():
     assert a[0].shape == img.shape
     assert augment.photometric(img, cfg, np.random.default_rng(2)).shape == img.shape
     assert augment.jitter_quad(corners, cfg, np.random.default_rng(3)).shape == (4, 2)
+
+
+def test_loc_train_path_matches_eval_targets_without_augmentation(synth_cfg):
+    """The half-size training decode must give the same corner targets as the full-size path."""
+    import copy
+    cfg = copy.deepcopy(synth_cfg)
+    cfg["augment"].update(brightness=0.0, contrast=0.0, gamma_range=[1.0, 1.0], blur_prob=0.0,
+                          max_rotation_deg=0, perspective_jitter=0.0)
+    train, full = LocDataset(cfg, "train", train=True), LocDataset(cfg, "train", train=False)
+    assert train.train
+    for i in range(3):
+        (xt, yt), (xf, yf) = train[i], full[i]
+        np.testing.assert_allclose(yt.numpy(), yf.numpy(), atol=2e-3)
+        # small synthetic images with sharp edges; on a 720 x 1160 photo the gap is ~0.6 / 255
+        assert float((xt - xf).abs().mean()) < 0.25

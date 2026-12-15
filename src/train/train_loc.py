@@ -77,7 +77,7 @@ def train(cfg: dict) -> str:
             print(f"early stop at epoch {epoch}")
             break
 
-    out = publish(run / "best.pt", cfg["paths"]["weights_dir"], "locnet.pt")
+    out = publish(run / "best.pt", cfg["paths"]["weights_dir"], lc.get("weights_name", "locnet.pt"))
     print(f"best val IoU {stopper.best[0]:.4f}; weights -> {out}; run -> {run}")
     return str(run)
 
