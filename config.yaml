@@ -23,9 +23,9 @@ split:
 preprocess:
   loc_size: [256, 416]     # H, W of the LocNet input
   crop_size: [48, 160]     # H, W of the warped plate
-  # Filled in by `make stats` (fitted on train only); ImageNet-like defaults until then.
-  mean: [0.45, 0.45, 0.45]
-  std: [0.25, 0.25, 0.25]
+  # Fitted by `make stats` on 2,000 train images (Kaggle stage 1, 2026-12-14); train only.
+  mean: [0.4185, 0.471, 0.4422]
+  std: [0.2877, 0.2797, 0.2946]
 
 augment:
   enabled: true
@@ -65,6 +65,7 @@ svm:
   max_per_class: 3000          # cap characters per class (risk: SVC on ~280k characters is slow)
   n_jobs: -1
   weights_name: hog_svm.joblib
+  segmentation: template       # template (fit the plate layout to the projection profile) | projection
   char_size: [40, 20]          # H, W of a segmented character
   hog_cell: [5, 5]
   hog_orientations: 9

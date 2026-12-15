@@ -48,7 +48,8 @@ def svm_runs(runs_dir: Path) -> pd.DataFrame:
             continue
         s = json.loads(f.read_text(encoding="utf-8"))
         rows.append({
-            "run": run.name, "pca": s["pca_variance"], "linear": s["linear"], "train_plates": s["train_plates"],
+            "run": run.name, "segmentation": s.get("segmentation", "projection"),  # older runs: projection
+            "pca": s["pca_variance"], "linear": s["linear"], "train_plates": s["train_plates"],
             "val_plate_acc": s["val_plate_acc"], "fallback_rate_val": s["fallback_rate"]["val"],
             **{f"{g}_val_char_acc": v["best"]["val_acc"] for g, v in s["groups"].items()},
         })

@@ -2,6 +2,8 @@
 # Kaggle GPU pipeline, run from the repo root by the kernel built with scripts/kaggle/build_kernel.py.
 #
 #   bash scripts/kaggle/pipeline.sh train   # stage 1: split, stats, EDA, train all models, evaluate on val
+#   bash scripts/kaggle/pipeline.sh svm     # stage 1b (CPU is enough): retrain Model B on top of stage 1,
+#                                           # re-run the val evaluation (thresholds re-frozen on val)
 #   bash scripts/kaggle/pipeline.sh final   # stage 2: E5 ablations, then open test + CCPD-Green ONCE
 #
 # Stage 1 builds the frozen split CSVs and the normalization stats (week-1 steps); they are
@@ -12,7 +14,7 @@
 # /kaggle/working, so the saved output is only outputs.zip + pipeline.log.
 set -euo pipefail
 
-STAGE=${1:?usage: pipeline.sh train|final}
+STAGE=${1:?usage: pipeline.sh train|svm|final}
 WORK=${WORK:-/tmp}
 OUT=${OUT:-/kaggle/working}
 REPO=$(pwd)
@@ -30,6 +32,19 @@ package() {
   exit $rc
 }
 trap package EXIT
+
+restore_previous() {
+  step "restore weights, runs and validation results of the previous stage"
+  prev=$(find /kaggle/input -name outputs.zip | head -n 1)
+  [ -n "$prev" ] || { echo "previous stage's outputs.zip not attached"; exit 1; }
+  echo "from $prev"
+  unzip -qo "$prev" 'weights/*' 'runs/*' 'reports/*' -d "$REPO"
+  # The frozen split CSVs and the train-only normalization stats are committed after stage 1.
+  [ -f data/splits/test.csv ] || { echo "frozen split CSVs missing from this commit"; exit 1; }
+  grep -q 'mean: \[0.45, 0.45, 0.45\]' config.yaml && { echo "normalization stats missing from config.yaml"; exit 1; }
+  ls weights data/splits
+  grep -A4 '^preprocess:' config.yaml
+}
 
 step "environment"
 nvidia-smi || true
@@ -77,18 +92,20 @@ if [ "$STAGE" = "train" ]; then
   python -m src.eval.evaluate --split val
   python -m src.eval.figures --split val
 
+elif [ "$STAGE" = "svm" ]; then
+  restore_previous
+  step "keep the first Model B (projection segmentation) for the E5 table"
+  [ -f weights/hog_svm_projection.joblib ] || cp weights/hog_svm.joblib weights/hog_svm_projection.joblib
+
+  step "HOG-SVM (Model B) with template segmentation"
+  python -m src.train.train_svm
+
+  step "validation evaluation again: Model B changed, thresholds re-frozen on val"
+  python -m src.eval.evaluate --split val
+  python -m src.eval.figures --split val
+
 elif [ "$STAGE" = "final" ]; then
-  step "restore stage-1 weights, runs and validation results"
-  prev=$(find /kaggle/input -name outputs.zip | head -n 1)
-  [ -n "$prev" ] || { echo "stage-1 outputs.zip not attached"; exit 1; }
-  unzip -qo "$prev" 'weights/*' 'runs/*' 'reports/*' -d "$REPO"
-  if [ ! -f data/splits/test.csv ]; then
-    # Not committed yet: take the frozen CSVs and the train-only stats exactly as stage 1 wrote them.
-    echo "split CSVs not in this commit: restoring them and config.yaml from stage 1"
-    unzip -qo "$prev" 'data/splits/*' config.yaml -d "$REPO"
-  fi
-  ls weights data/splits
-  grep -A3 '^preprocess:' config.yaml
+  restore_previous
 
   step "E5 ablations (validation only; separate weights, main models untouched)"
   python -m src.train.train_crnn --set augment.enabled=false crnn.weights_name=crnn_noaug.pt

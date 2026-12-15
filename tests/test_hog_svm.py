@@ -73,3 +73,36 @@ def test_hog_orientation_of_vertical_edge():
     hist = v.reshape(-1, 4, 9).sum(axis=(0, 1))
     assert hist.argmax() in (0, 8)
     assert np.isfinite(v).all() and v.max() <= 1.0
+
+
+def _slot_centres(seg):
+    return np.array([(b[0] + b[2]) / 2 for b in seg.boxes])
+
+
+def _true_centres(shift=0.0):
+    k = 160 / 440
+    return np.array([(x + 22.5) * k + shift for x in [15.5, 72.5, 151.5, 208.5, 265.5, 322.5, 379.5]])
+
+
+def test_template_follows_a_shifted_plate():
+    """Imperfect localization: the characters sit 5 px to the right of the nominal layout."""
+    img = np.roll(synthetic_plate("A812345"), 5, axis=1)
+    seg = segment(img, method="template")
+    assert len(seg.boxes) == 7
+    assert np.abs(_slot_centres(seg) - _true_centres(5)).max() < 4
+
+
+def test_template_keeps_touching_characters_apart():
+    """Bold characters that touch their neighbours: projection merges them, the template does not."""
+    img = np.zeros((48, 160, 3), np.uint8)
+    img[:] = (20, 60, 200)
+    for k, ch in enumerate("AB11188"):
+        x = int(round([15.5, 72.5, 151.5, 208.5, 265.5, 322.5, 379.5][k] * 160 / 440)) - 2
+        cv2.putText(img, ch, (x, 38), cv2.FONT_HERSHEY_SIMPLEX, 1.05, (255, 255, 255), 4, cv2.LINE_AA)
+    seg = segment(img, method="template")
+    assert np.abs(_slot_centres(seg) - _true_centres()).max() < 4
+
+
+def test_projection_method_still_available():
+    seg = segment(synthetic_plate(), method="projection")
+    assert len(seg.boxes) == 7 and not seg.fallback

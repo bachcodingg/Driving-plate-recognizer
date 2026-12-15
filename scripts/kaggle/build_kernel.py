@@ -1,14 +1,16 @@
 """Build a Kaggle script-kernel folder for one pipeline stage.
 
     python scripts/kaggle/build_kernel.py --stage train --user <kaggle-user>
-    python scripts/kaggle/build_kernel.py --stage final --user <kaggle-user>
-    kaggle kernels push -p build/kaggle-<stage> --accelerator NvidiaTeslaT4
+    python scripts/kaggle/build_kernel.py --stage svm   --user <kaggle-user> --source plate-recognizer-train
+    python scripts/kaggle/build_kernel.py --stage final --user <kaggle-user> --source plate-recognizer-svm
+    kaggle kernels push -p build/kaggle-<stage> [--accelerator NvidiaTeslaT4]
 
 By default the code is shipped inside the kernel as a git bundle of --ref (default HEAD of
 --repo), so the run uses exactly that commit and nothing has to be pushed to GitHub first.
 With --clone the kernel clones --ref from GitHub instead.
-The kernel is private, with GPU and internet on. Stage `final` lists the stage-1 kernel as a
-kernel source so its outputs.zip is mounted under /kaggle/input.
+The kernel is private with internet on; GPU is on except for stage `svm`, which only needs CPU.
+Stages after `train` list the previous stage's kernel (--source) as a kernel source, so its
+outputs.zip is mounted under /kaggle/input.
 """
 from __future__ import annotations
 
@@ -54,7 +56,8 @@ def git(repo: Path, *args: str) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--stage", required=True, choices=["train", "final"])
+    ap.add_argument("--stage", required=True, choices=["train", "svm", "final"])
+    ap.add_argument("--source", default=None, help="kernel slug whose outputs.zip this stage builds on")
     ap.add_argument("--user", required=True, help="Kaggle username")
     ap.add_argument("--repo", default=str(ROOT), help="git repository to ship (default: this one)")
     ap.add_argument("--ref", default="HEAD")
@@ -80,10 +83,12 @@ def main() -> None:
         TEMPLATE.format(stage=args.stage, sha=sha, bundle=bundle, repo_url=REPO_URL), encoding="utf-8")
     meta = {
         "id": f"{args.user}/{name}", "title": name, "code_file": "kernel.py", "language": "python",
-        "kernel_type": "script", "is_private": True, "enable_gpu": True, "enable_internet": True,
+        "kernel_type": "script", "is_private": True, "enable_gpu": args.stage != "svm", "enable_internet": True,
         "dataset_sources": [], "competition_sources": [],
-        "kernel_sources": [f"{args.user}/plate-recognizer-train"] if args.stage == "final" else [],
+        "kernel_sources": [f"{args.user}/{args.source}"] if args.source else [],
     }
+    if args.stage != "train" and not args.source:
+        raise SystemExit(f"stage {args.stage} builds on a previous stage: pass --source")
     (out / "kernel-metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     size = (out / "kernel.py").stat().st_size / 1024
     print(f"{out}: stage {args.stage}, commit {sha[:10]}, kernel.py {size:.0f} KB "

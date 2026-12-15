@@ -109,7 +109,8 @@ def train(cfg: dict, linear: bool = False) -> str:
 
     grid = list(itertools.product(sc["grid"]["C"], [None] if linear else sc["grid"]["gamma"]))
     summary = {"fallback_rate": {"train": fb_tr, "val": fb_va}, "train_plates": len(train_df),
-               "val_plates": len(val_df), "pca_variance": sc["pca_variance"], "linear": linear, "groups": {}}
+               "val_plates": len(val_df), "pca_variance": sc["pca_variance"], "linear": linear,
+               "segmentation": rec.segmentation, "groups": {}}
     for group in GROUPS:
         Xg, yg = cap_per_class(Xtr[group], ytr[group], sc.get("max_per_class"), cfg["seed"])
         jobs = (delayed(_fit_eval)(Xg, yg, Xva[group], yva[group], C, g, sc["pca_variance"], linear, cfg["seed"])

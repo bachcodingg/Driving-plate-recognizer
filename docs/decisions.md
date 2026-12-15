@@ -5,6 +5,16 @@ Format: date, decision, why, who was there.
 
 ---
 
+## 2026-12-15: Model B segments with the plate template fitted to the projection profile
+
+- **Decision:** `src/models/segment.py` now fits the standard plate layout (7 x 45 mm characters, 12 mm gaps, 34 mm after the second character) to the vertical projection profile: a global shift and scale that put the most ink in the character slots and the least in the gaps, then +-2 px per slot. The first, merge/split version stays available as `svm.segmentation=projection` and its model is kept as `weights/hog_svm_projection.joblib` for the E5 table. Model B is retrained (stage `svm`) and the val thresholds are re-frozen. The test set was not opened.
+- **Why:** On validation the first version reached 7 boxes on 98.75% of plates but put them in the wrong place on many: at positions 3-7 the SVM output equalled the *neighbouring* ground-truth character 10-24% of the time, alphanumeric character accuracy was 77.5% and full-plate accuracy 55.6% (CRNN: 99.8%). At 160 x 48 px characters are ~16 px wide with ~4 px gaps, so after Otsu they touch; the merge step then joins a narrow "1" with its neighbour and every later character shifts. The plan requires a fair segmenter, not a strawman, and model choices may use validation results.
+
+## 2026-12-15: Accept/review thresholds stay as chosen on val, even though the CRNN's accepts everything
+
+- **Decision:** Keep the E7 rule (lowest threshold whose accepted accuracy on val LocNet crops reaches 98%). For the CRNN this accepts every val plate (98.5% plate accuracy already), so on test it will accept everything too.
+- **Why:** Changing the rule after seeing that would be an ad-hoc choice; the plan fixed it in week 1. The report shows the val coverage curve and discusses that validation (CCPD-Base) is easier than test, which is exactly the gap E4 measures.
+
 ## 2026-12-14: Train on Kaggle, data from a checksummed Hugging Face mirror
 
 - **Decision:** All training and evaluation runs on a Kaggle T4 in two stages (`scripts/kaggle/pipeline.sh train`, then `final`). CCPD2019 and CCPD2020 are downloaded inside the Kaggle session from Hugging Face mirrors and checked against their SHA-256.

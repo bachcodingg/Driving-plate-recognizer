@@ -122,14 +122,16 @@ class PlateResult:
 class HOGSVMRecognizer:
     extractor: HOGExtractor
     classifiers: dict[str, Pipeline] = field(default_factory=dict)
+    segmentation: str = "template"
 
     @classmethod
     def from_config(cls, cfg: dict) -> "HOGSVMRecognizer":
         s = cfg["svm"]
-        return cls(HOGExtractor(tuple(s["char_size"]), tuple(s["hog_cell"]), s["hog_orientations"]))
+        return cls(HOGExtractor(tuple(s["char_size"]), tuple(s["hog_cell"]), s["hog_orientations"]),
+                   segmentation=s.get("segmentation", "template"))
 
     def features(self, crop_rgb: np.ndarray):
-        seg = segment(crop_rgb, PLATE_LEN)
+        seg = segment(crop_rgb, PLATE_LEN, self.segmentation)
         chars = char_images(crop_rgb, seg, self.extractor.char_size)
         return self.extractor(chars), seg
 
@@ -166,9 +168,10 @@ class HOGSVMRecognizer:
     def save(self, path: str | Path) -> None:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         joblib.dump({"char_size": self.extractor.char_size, "args": self.extractor._args,
-                     "classifiers": self.classifiers}, path, compress=3)
+                     "classifiers": self.classifiers, "segmentation": self.segmentation}, path, compress=3)
 
     @classmethod
     def load(cls, path: str | Path) -> "HOGSVMRecognizer":
         d = joblib.load(path)
-        return cls(HOGExtractor(d["char_size"], *d["args"]), d["classifiers"])
+        # models saved before 2026-12-15 were trained with the projection segmenter
+        return cls(HOGExtractor(d["char_size"], *d["args"]), d["classifiers"], d.get("segmentation", "projection"))
