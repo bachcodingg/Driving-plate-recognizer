@@ -54,6 +54,8 @@ All fitted parameters (mean/std, StandardScaler, PCA) are fitted on train only. 
 
 ## Team roles
 
+The group turned out to have one member, Bach, who holds all four roles (decision of 2026-12-16 in `docs/decisions.md`). The table is the original plan.
+
 | Role | Owner | Builds | Reviews |
 |---|---|---|---|
 | Model development | Bach | LocNet, grammar-constrained decoding, confidence scores, repo and CI | CRNN training, HOG-SVM |
@@ -84,5 +86,5 @@ All fitted parameters (mean/std, StandardScaler, PCA) are fitted on train only. 
 ## Open questions
 
 - Submission deadline and group ID.
-- Names of members 2 to 4.
+- ~~Names of members 2 to 4.~~ Single-member group.
 - Whether the instructor accepts CCPD's official partition instead of 70/15/15.

@@ -16,7 +16,6 @@ data/synthetic
 data/_downloads
 build/
 *.jpg
-!app/samples/*.jpg
 
 # Training outputs
 runs/

@@ -5,6 +5,11 @@ Format: date, decision, why, who was there.
 
 ---
 
+## 2026-12-16: The group has one member
+
+- **Decision:** Bach holds all four roles. The report lists one author and replaces the role table with a short contributions note. The demo video keeps the plan's storyline (problem, easy plate, hard plate, review, CCPD-Green, results) with one narrator.
+- **Why:** The plan was written for four members. Its builder/reviewer pairs and its rule that "at least two team members speak" in the video cannot apply to one person. Unit tests, CI and this log stand in for the cross-review.
+
 ## 2026-12-15: LocNet is retrained over the whole cosine schedule; the better of the two on val is kept
 
 - **Decision:** In stage `final`, LocNet is trained again with `locnet.patience=30` (the full 30-epoch cosine schedule, best val-IoU epoch kept). The stage-1 model is kept as `weights/locnet_es.pt`, the new one as `weights/locnet_full.pt`, and whichever has the higher validation IoU becomes `weights/locnet.pt`. Validation is then re-evaluated and the thresholds re-frozen before the test set is opened. Training images are now decoded at half size and photometric augmentation runs after the resize to 256 x 416; validation and inference are unchanged.
