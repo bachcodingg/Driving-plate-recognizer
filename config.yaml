@@ -1,5 +1,4 @@
-# Single source of truth for paths, seeds and hyperparameters.
-# Every training run copies this file (plus the git hash) into its run folder.
+
 
 seed: 42
 
