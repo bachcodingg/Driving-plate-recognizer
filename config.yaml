@@ -15,7 +15,7 @@ paths:
 
 split:
   train_size: 40000    # drop to 20000 if GPU time is tight (decided in week 1, never later)
-  val_size: 8000
+  val_size: 8000 #set valsize to 8000
   test_per_subset: 2000
   test_subsets: [db, blur, fn, rotate, tilt, challenge]
   ood_size: 500        # CCPD-Green, used once in week 5 (E9)
