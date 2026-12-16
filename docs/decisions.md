@@ -1,6 +1,6 @@
 # Decision log
 
-One entry per decision taken in a sync or a PR discussion. 
+One entry per decision taken in a sync or a PR discussion. Newest first.
 Format: date, decision, why, who was there.
 
 ---
