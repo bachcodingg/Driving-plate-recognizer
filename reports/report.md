@@ -3,7 +3,7 @@ title: "License plate recognition for a parking gate: CRNN vs HOG + SVM"
 subtitle: "HDD5040 Foundations of AI, Topic F"
 ---
 
-**Group ID:** TBD-GROUP · **Author:** Võ Gia Bách (single-member group)
+**Group ID:** Group 21 · **Author:** Vo Gia Bach (single-member group)
 
 ## 1. Introduction and product framing
 
@@ -252,7 +252,7 @@ As the only member of the group I reviewed every module myself. Each is covered 
 
 ## Appendix: contributions
 
-This is a single-member group: all design, implementation, experiments and writing are by Võ Gia Bách, with AI assistance as declared in section 10. The week-1 plan assumed four members, each module with a builder and a reviewer from a different role. With one person, that review was replaced by unit tests for every module (`tests/`), CI, and the decision log (`docs/decisions.md`), where every change of plan is recorded with its reason.
+This is a single-member group: all design, implementation, experiments and writing are by Vo Gia Bach, with AI assistance as declared in section 10. The week-1 plan assumed four members, each module with a builder and a reviewer from a different role. With one person, that review was replaced by unit tests for every module (`tests/`), CI, and the decision log (`docs/decisions.md`), where every change of plan is recorded with its reason.
 
 ## References
 
