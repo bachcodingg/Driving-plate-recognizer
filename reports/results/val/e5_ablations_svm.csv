@@ -1,0 +1,4 @@
+run,segmentation,pca,linear,train_plates,val_plate_acc,fallback_rate_val,province_val_char_acc,letter_val_char_acc,alnum_val_char_acc
+svm-20261215-002835,projection,0.95,False,20067,0.555,0.01,0.99125,0.973,0.77495
+svm-20261215-143240,template,0.95,False,20067,0.87825,0.59025,0.98975,0.989,0.96065
+svm-20261215-234349,template,,False,20067,0.877,0.59025,0.9895,0.9885,0.96105

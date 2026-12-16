@@ -1,0 +1,3 @@
+run,patience,epochs_run,best_epoch,best_val_iou,best_val_acc@0.7,weights
+locnet-20261214-213543,5,11,5,0.849533677101135,0.9376249909400941,locnet.pt
+locnet-20261215-175552,30,30,23,0.9173086881637571,0.9962499737739561,locnet_full.pt

@@ -1,0 +1,28 @@
+{
+  "crnn": {
+    "plate_acc_no_rejection": 0.9955,
+    "latency_p95_ms": {
+      "value": 127.37461889992119,
+      "target": 100,
+      "met": false
+    },
+    "model_size_mb": {
+      "value": 14.880485534667969,
+      "target": 20,
+      "met": true
+    }
+  },
+  "svm": {
+    "plate_acc_no_rejection": 0.82325,
+    "latency_p95_ms": {
+      "value": 248.23958379965916,
+      "target": 100,
+      "met": false
+    },
+    "model_size_mb": {
+      "value": 35.62600517272949,
+      "target": 20,
+      "met": false
+    }
+  }
+}

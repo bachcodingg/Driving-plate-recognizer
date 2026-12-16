@@ -3,14 +3,13 @@
     python scripts/measure_latency.py --images <folder with CCPD val images> [--n 200]
 
 Uses validation images only: the test split is never read. Image loading is excluded, as in
-`src.eval.evaluate`. Writes reports/results/latency_<host>.json.
+`src.eval.evaluate`. Writes reports/results/latency_<name>.json (default name: laptop).
 """
 from __future__ import annotations
 
 import argparse
 import json
 import platform
-import socket
 import sys
 from pathlib import Path
 
@@ -29,6 +28,7 @@ def main() -> None:
     ap.add_argument("--config", default=str(ROOT / "config.yaml"))
     ap.add_argument("--images", required=True, help="folder that contains ccpd_base/<val image>.jpg")
     ap.add_argument("--n", type=int, default=200)
+    ap.add_argument("--name", default="laptop", help="output file: reports/results/latency_<name>.json")
     ap.add_argument("--threads", type=int, default=None, help="torch CPU threads (default: torch's choice)")
     args = ap.parse_args()
 
@@ -44,7 +44,7 @@ def main() -> None:
     speed = measure_latency(cfg, val, root, n)
     info = {"cpu": platform.processor(), "machine": platform.machine(), "os": platform.platform(),
             "torch": torch.__version__, "threads": torch.get_num_threads(), "images": n, "split": "val"}
-    out = ROOT / "reports" / "results" / f"latency_{socket.gethostname().lower()}.json"
+    out = ROOT / "reports" / "results" / f"latency_{args.name}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"machine": info, "latency": speed}, indent=2), encoding="utf-8")
     print(json.dumps({"machine": info, "latency": speed}, indent=2))

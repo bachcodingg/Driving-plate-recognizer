@@ -1,0 +1,5 @@
+run,head,bilstm,augment,lr,epochs_run,best_val_plate_acc,git
+crnn-ctc-20261215-001422,ctc,True,True,0.001,26,0.997625,260439f-dirty
+crnn-ctc-20261215-224757,ctc,True,False,0.001,32,0.998,249cdb5-dirty
+crnn-ctc-20261215-232140,ctc,False,True,0.001,40,0.9985,249cdb5-dirty
+crnn-multihead-20261215-230356,multihead,True,True,0.001,40,0.991375,249cdb5-dirty

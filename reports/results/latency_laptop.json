@@ -1,0 +1,25 @@
+{
+  "machine": {
+    "cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "machine": "AMD64",
+    "os": "Windows-11-10.0.26300-SP0",
+    "torch": "2.15.0+cpu",
+    "threads": 14,
+    "images": 200,
+    "split": "val"
+  },
+  "latency": {
+    "crnn": {
+      "p50_ms": 106.4055000024382,
+      "p95_ms": 133.0851499980781,
+      "mean_ms": 109.56390854366119,
+      "model_size_mb": 14.880485534667969
+    },
+    "svm": {
+      "p50_ms": 317.9595999827143,
+      "p95_ms": 351.7207399883773,
+      "mean_ms": 319.90445477463277,
+      "model_size_mb": 35.62600517272949
+    }
+  }
+}

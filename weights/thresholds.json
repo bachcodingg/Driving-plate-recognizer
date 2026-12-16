@@ -1,0 +1,19 @@
+{
+  "crnn": {
+    "threshold": 0.05711258789122156,
+    "coverage": 1.0,
+    "accepted_acc": 0.9955,
+    "target_met": true,
+    "crops": "loc"
+  },
+  "svm": {
+    "threshold": 1.0025006008499275,
+    "coverage": 0.43975,
+    "accepted_acc": 0.9801023308698124,
+    "target_met": true,
+    "crops": "loc"
+  },
+  "chosen_on": "val",
+  "target_accepted_acc": 0.98,
+  "git": "249cdb5-dirty"
+}

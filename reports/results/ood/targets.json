@@ -1,0 +1,48 @@
+{
+  "crnn": {
+    "accepted_acc": {
+      "value": 0.0,
+      "target": 0.98,
+      "met": false
+    },
+    "coverage": {
+      "value": 0.578,
+      "target": 0.85,
+      "met": false
+    },
+    "plate_acc_no_rejection": 0.0,
+    "latency_p95_ms": {
+      "value": 123.5208665006212,
+      "target": 100,
+      "met": false
+    },
+    "model_size_mb": {
+      "value": 14.880485534667969,
+      "target": 20,
+      "met": true
+    }
+  },
+  "svm": {
+    "accepted_acc": {
+      "value": 0.0,
+      "target": 0.98,
+      "met": false
+    },
+    "coverage": {
+      "value": 0.014,
+      "target": 0.85,
+      "met": false
+    },
+    "plate_acc_no_rejection": 0.0,
+    "latency_p95_ms": {
+      "value": 249.09804240014637,
+      "target": 100,
+      "met": false
+    },
+    "model_size_mb": {
+      "value": 35.62600517272949,
+      "target": 20,
+      "met": false
+    }
+  }
+}

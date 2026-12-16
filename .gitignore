@@ -24,6 +24,9 @@ checkpoints/
 *.pth
 *.joblib
 !weights/.gitkeep
+# the final trained models (about 42 MB) are committed so the app runs after cloning
+!weights/*.pt
+!weights/*.joblib
 
 # Fonts are downloaded by scripts/download_font.py
 app/fonts/*.otf

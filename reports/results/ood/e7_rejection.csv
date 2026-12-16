@@ -1,0 +1,5 @@
+subset,model,threshold,coverage,accepted_acc,n_accepted
+all,crnn,0.05711258789122156,0.578,0.0,289
+green,crnn,0.05711258789122156,0.578,0.0,289
+all,svm,1.0025006008499275,0.014,0.0,7
+green,svm,1.0025006008499275,0.014,0.0,7

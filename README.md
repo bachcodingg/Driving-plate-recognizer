@@ -99,6 +99,8 @@ make samples     # copy 10 test images into app/samples (after downloading CCPD)
 make app         # streamlit run app/app.py
 ```
 
+The final trained models (`locnet.pt`, `crnn.pt`, `hog_svm.joblib`) and the frozen thresholds are committed in `weights/`, so the app runs right after cloning without retraining.
+
 Upload an image or pick a sample. The app draws the predicted quadrilateral, shows the warped crop, and runs both recognizers. For each one it shows the string, the per-character confidence, the inference time and an **Accept** or **Send to review** badge. A sidebar toggle switches between LocNet and the classical HSV localizer. Images are processed in memory and never stored.
 
 Docker (CPU): `make docker-build && make docker-run`, then open http://localhost:8501.

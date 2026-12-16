@@ -1,0 +1,5 @@
+subset,crops,b,c,statistic,p_value,method,diff_diff,diff_lo,diff_hi
+all,gt,0,0,0.0,1.0,none,0.0,0.0,0.0
+all,loc,0,0,0.0,1.0,none,0.0,0.0,0.0
+green,gt,0,0,0.0,1.0,none,0.0,0.0,0.0
+green,loc,0,0,0.0,1.0,none,0.0,0.0,0.0

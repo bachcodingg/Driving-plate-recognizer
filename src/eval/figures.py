@@ -109,6 +109,7 @@ def results_table(res_dir: Path, out: Path) -> pd.DataFrame | None:
     ax.set_ylabel("full-plate accuracy")
     ax.set_ylim(0, 1)
     ax.set_title("Full-plate accuracy per subset (gt = ground-truth crops, loc = LocNet crops)")
+    ax.legend(title="crops, model", loc="upper left", bbox_to_anchor=(1.01, 1))  # outside: never covers bars
     plt.tight_layout()
     plt.savefig(out / "results_table.png", dpi=130)
     plt.close()

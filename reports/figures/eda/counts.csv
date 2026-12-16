@@ -1,0 +1,9 @@
+split,subset,images
+train,base,40000
+val,base,8000
+test,blur,2000
+test,challenge,2000
+test,db,2000
+test,fn,2000
+test,rotate,2000
+test,tilt,2000
