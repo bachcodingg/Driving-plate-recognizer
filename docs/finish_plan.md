@@ -1,0 +1,126 @@
+# Two-week plan to finish the commercial release
+
+Written 2026-12-22, when work was paused. 10 working days, from Wednesday 2026-12-23 to Tuesday 2027-01-05 (a holiday-adjusted calendar is your call).
+
+## Where things stand at the pause
+
+| Area | State |
+|---|---|
+| Round 1 (model → system) | **Done and tested.** Includes: REST API with API keys; SQLite event store; review queue; allowlist with validity dates; audit log and retention; multi-frame voting; weight manifest with SHA-256 checks; safe image decoding; webhooks and barrier trigger; non-root Docker image with compose file; new console tabs (review queue, events, allowlist). 87 tests pass. |
+| Round 2 (accuracy) | **Half done.** 36,000 hard images and 9,065 green plates were extracted, all outside the frozen splits. Product splits are built: train 38,475, calibration 3,900, holdout 7,600, with no overlap. **CRNN fine-tuned: 73.4% → 96.0%** on hard calibration images with perfect crops; green plates 0% → 97.2%. Saved in `build/release/crnn.pt`. Also built: decoder for 7- and 8-character plates, test-time augmentation, ONNX backend (matches PyTorch to 6e-6), active-learning export, release calibration and holdout scripts (dry-run only). **Not done:** LocNet fine-tune (stopped at the pause), the real calibration and holdout run, CPU latency, the manifest. |
+| Round 3 (deployable and trustworthy) | Not started, apart from `docs/operations.md`. |
+| Commits | **Nothing committed.** All work is uncommitted on local branch `product`. `main` and the course submission are untouched. |
+
+The LocNet fine-tune was the slow step: about 15 minutes or more per epoch on the laptop GPU, because JPEG decoding dominates. It needs either an overnight run or a pre-resized image cache (day 1).
+
+---
+
+## Week 1: finish the model release (round 2)
+
+### Day 1: LocNet fine-tune
+- Add a pre-resized image cache to `src/train/finetune.py`: decode each image once at half size and store it as JPEG quality 95 in `data/cache/loc/`. Epochs then read about 50 KB files instead of decoding 200 KB ones, which is roughly 3x faster.
+- Run `python -m src.train.finetune locnet --epochs 6 --workers 3` overnight on the GPU environment. Expect about 1 to 1.5 h with the cache, about 2 h without.
+- **Fallback:** the Kaggle T4 pipeline that already exists (`scripts/kaggle/build_kernel.py`). It needs your go-ahead to push code.
+- **Exit:** `build/release/locnet.pt` with calibration IoU above the start value of 0.783.
+
+### Day 2: assemble and measure the release
+```
+python -m src.onnx_backend export --weights build/release
+python -m src.eval.release calibrate --weights build/release --device cuda      # ~15 min
+python -m src.eval.release holdout   --weights build/release --baseline weights --device cuda   # ~30 min
+python -m src.eval.release latency   --weights build/release                    # CPU
+```
+- **Release gate:** every condition in the holdout must beat the baseline. Easy-case (base) accuracy may drop at most 1 point. Automatic decisions must be at least 99% accurate, and the 95% Wilson interval must be reported. CPU p95 must be under 300 ms with TTA (the product target is under 800 ms per car).
+
+### Day 3: iterate or freeze
+- If the gate fails, try in this order:
+  1. more LocNet epochs;
+  2. a calibration target of 99.0% instead of 99.5%;
+  3. TTA off for latency.
+- If it passes:
+  - copy `build/release` to `weights/` on the `product` branch;
+  - run `scripts/make_manifest.py --version 1.0.0-rc1`;
+  - check that the model card tab shows the holdout table;
+  - write the **Round 2** section of `docs/review_rounds.md` with the real numbers.
+
+### Day 4: error analysis
+- Sort holdout failures by cause: localization (IoU < 0.7) or recognition.
+- Inspect the 50 worst wrong automatic decisions. A wrong automatic decision is the costly error.
+- Make one targeted fix if it is cheap, for example a second localization pass on a zoomed crop, or more weight for the worst condition. Re-run the gate.
+
+### Day 5: buffer, plus your tasks
+- Use it as catch-up for days 1 to 4.
+- **Your tasks** (see the list at the end): customer interviews, legal questions, market decision.
+
+---
+
+## Week 2: make it installable and trustworthy (round 3)
+
+### Day 6: build and smoke-test the product
+- `docker compose build && docker compose up -d`: both services healthy, `/readyz` reports `1.0.0-rc1`.
+- Walk the curl flow from `docs/operations.md`: read, review, resolve, allowlist, webhook signature check.
+- CI: add the ONNX and FastAPI requirements, and run the product tests on Python 3.11.
+- **Exit:** a clean machine goes from clone to first read in under 15 minutes by following the docs.
+
+### Day 7: close the security gaps
+- **Console login:** today the console has no login. Add OIDC through Streamlit's `st.login`, or require a reverse proxy with SSO, and document it.
+- Add a per-key rate limit on `/v1/reads`, plus rotation instructions for API keys.
+- Run `/security-review` on the branch and fix its findings.
+
+### Day 8: load, soak and recovery
+- 4 lanes × 1 read per 5 s for 1 hour against the API. Record p95 latency, memory growth (must be flat) and error rate.
+- Kill the API mid-read and restart it: no corrupted database, pending reviews survive.
+- Restore from a backup, and check that the retention purge deleted what it should.
+
+### Day 9: the trust pack
+- `docs/privacy.md`:
+  - lawful basis options under GDPR and PIPL;
+  - a DPIA template for the car-park operator;
+  - signage text;
+  - retention and deletion-on-request procedure, with an `api` route to delete a plate's events.
+- Update `docs/product_plan.md`:
+  - the licence finding (CCPD is MIT);
+  - the real holdout numbers;
+  - what is still unproven.
+- **Judge pass:** every number in the README, plan, model card and review document traces back to a file in `reports/results/`.
+- Write the **Round 3** section of `docs/review_rounds.md`.
+
+### Day 10: release candidate
+- Commit on `product` (with your approval) and tag `v1.0.0-rc1`. Make sure `main` and the submission zip stay unchanged.
+- Write a one-page pilot offer: shadow mode for 2 weeks, then live, with the KPIs from the plan.
+- **Go/no-go checklist:**
+  - release gate passed;
+  - Docker smoke test passed;
+  - security findings closed;
+  - soak test passed;
+  - privacy pack written;
+  - legal answer received.
+
+---
+
+## Only you can do these (start them on day 1; they take calendar time)
+
+1. **Five customer interviews** (car-park operators, facility managers, one installer): price, current system, must-have integrations.
+2. **Legal question to a lawyer or your university's tech-transfer office:**
+   - does the MIT licence on CCPD cover commercial use of models trained on it?
+   - what do you need for GDPR when processing plates at a customer's site?
+3. **Market decision.** The model reads **Chinese** plates only. Selling in the EU needs EU plate data and retraining: weeks to months of work, not doable in these two weeks. If the EU is the target, this release becomes the technical demo, and data collection starts now.
+4. **Field footage.** With the site owner's permission, 1 to 2 hours of real gate video. It is the only way to test multi-frame voting and real camera conditions; CCPD contains still photos.
+5. **Approvals for me:**
+   - committing on the `product` branch;
+   - any GitHub push;
+   - using Kaggle if the local GPU is too slow.
+6. **Housekeeping:** regenerate the Kaggle API token (it was pasted in a chat), and decide whether the 5.6 GB of partial downloads in `data/_downloads` can be deleted. They are still the source of the extracted images.
+
+## What "done" means after two weeks, honestly
+
+You will have a **pilot-ready product for Chinese blue and green plates**:
+- measured on a clean holdout;
+- installable with Docker;
+- with an API, a review workflow, an audit trail and documentation.
+
+It will **not** be proven commercially. That takes:
+- a paid pilot at a real site (the plan's Phase 3);
+- real-camera evidence;
+- legal sign-off;
+- for the EU market, a new training dataset.

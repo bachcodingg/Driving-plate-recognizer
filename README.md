@@ -101,6 +101,8 @@ make app         # streamlit run app/app.py
 
 The final trained models (`locnet.pt`, `crnn.pt`, `hog_svm.joblib`) and the frozen thresholds are committed in `weights/`, so the app runs right after cloning without retraining.
 
+The app is an operator console with four tabs. **Read plate** takes an upload, the camera or a sample. It shows a gate decision (open / accept / deny / review), using the sidebar allowlist and a site confidence threshold. **Batch** reads many images and exports CSV. **Event log** keeps the session's reads as text and exports CSV. **Model card** shows measured performance and known limits. The decision rules are in `src/gate.py`. The plan for turning the project into a product is in [`docs/product_plan.md`](docs/product_plan.md).
+
 Upload an image or pick a sample. The app draws the predicted quadrilateral, shows the warped crop, and runs both recognizers. For each one it shows the string, the per-character confidence, the inference time and an **Accept** or **Send to review** badge. A sidebar toggle switches between LocNet and the classical HSV localizer. Images are processed in memory and never stored.
 
 Docker (CPU): `make docker-build && make docker-run`, then open http://localhost:8501.

@@ -1,0 +1,222 @@
+"""Read engine: one entry point for the console and the API.
+
+    image(s) -> localize -> plausibility check -> warp -> recognize (Model A, Model B for comparison)
+             -> optional test-time augmentation -> vote across frames -> gate decision
+
+A gate camera sees the same car in many frames. `read_frames` reads each frame and combines them with
+a confidence-weighted character vote (see `vote`), which removes most single-frame errors caused by
+blur or a bad crop. A single image is just a burst of one frame.
+"""
+from __future__ import annotations
+
+import json
+import time
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from .gate import REVIEW, GateDecision, decide, normalize_plate, plausible_quad, valid_format
+from .pipeline import PlateReader, Reading
+from .utils.config import load_config
+
+
+@dataclass
+class FrameRead:
+    text: str
+    confidence: float
+    char_conf: list[float]
+    valid: bool
+    plausible: bool
+    plausible_why: str
+    corners: np.ndarray | None
+    crop: np.ndarray | None
+    loc_ms: float
+    rec_ms: float
+    model_b: str = ""
+    readings: dict = field(default_factory=dict)
+
+    def summary(self) -> dict:
+        return {"text": self.text, "confidence": round(self.confidence, 4), "valid_format": self.valid,
+                "plausible": self.plausible, "model_b": self.model_b,
+                "latency_ms": round(self.loc_ms + self.rec_ms, 1)}
+
+
+@dataclass
+class ReadResult:
+    plate: str
+    confidence: float
+    accept: bool | None
+    decision: GateDecision
+    frames: list[FrameRead]
+    best: FrameRead | None
+    agree_frames: int
+    total_ms: float
+    model_version: str
+    threshold: float | None
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def models_agree(self) -> bool | None:
+        if self.best is None or not self.best.model_b:
+            return None
+        return self.best.text == self.best.model_b
+
+    def to_dict(self) -> dict:
+        return {
+            "plate": self.plate,
+            "confidence": round(self.confidence, 4),
+            "accepted": self.accept,
+            "decision": self.decision.action,
+            "reason": self.decision.reason,
+            "matched_plate": self.decision.match,
+            "frames": len(self.frames),
+            "frames_agreeing": self.agree_frames,
+            "per_frame": [f.summary() for f in self.frames],
+            "corners": self.best.corners.round(1).tolist() if self.best is not None and self.best.corners is not None else None,
+            "model_b": self.best.model_b if self.best else "",
+            "models_agree": self.models_agree,
+            "latency_ms": round(self.total_ms, 1),
+            "threshold": self.threshold,
+            "model_version": self.model_version,
+            "warnings": self.warnings,
+        }
+
+
+def vote(frames: list[FrameRead]) -> tuple[str, float, list[float], int]:
+    """Confidence-weighted character vote over frames.
+
+    Only reads with a valid plate format vote (an invalid read is evidence of a bad frame, not of a
+    plate). The winning length is the one with the most confidence mass; at each position every
+    read adds its per-character confidence to its character. Plate confidence = the smallest
+    per-position vote share times the best confidence among frames that read exactly the result,
+    so a plate is only confident when the frames agree at every position.
+    Returns (text, confidence, per-position shares, number of frames that read exactly the text).
+    """
+    voters = [f for f in frames if f.valid and f.text]
+    if not voters:
+        best = max(frames, key=lambda f: f.confidence, default=None)
+        return (best.text, best.confidence, list(best.char_conf), 1) if best else ("", 0.0, [], 0)
+    if len(voters) == 1:
+        f = voters[0]
+        return f.text, f.confidence, [1.0] * len(f.text), 1
+    by_len: Counter = Counter()
+    for f in voters:
+        by_len[len(f.text)] += f.confidence
+    length = by_len.most_common(1)[0][0]
+    voters = [f for f in voters if len(f.text) == length]
+    chars, shares = [], []
+    for p in range(length):
+        score: dict[str, float] = defaultdict(float)
+        for f in voters:
+            c = f.char_conf[p] if p < len(f.char_conf) else f.confidence
+            score[f.text[p]] += max(c, 1e-6)
+        ch, s = max(score.items(), key=lambda kv: kv[1])
+        chars.append(ch)
+        shares.append(s / sum(score.values()))
+    text = "".join(chars)
+    exact = [f for f in voters if f.text == text]
+    base = max((f.confidence for f in exact), default=float(np.mean([f.confidence for f in voters])))
+    return text, min(shares) * base, shares, len(exact)
+
+
+class ReadEngine:
+    def __init__(self, config_path: Path, weights_dir: Path, verify: bool = False, threads: int = 0,
+                 device: str = "cpu", backend: str = "torch"):
+        if threads:
+            import torch
+            torch.set_num_threads(threads)
+        self.cfg = load_config(config_path)
+        self.reader = PlateReader(self.cfg, weights_dir, device=device, verify=verify, backend=backend,
+                                  threads=threads)
+        self.weights_dir = Path(weights_dir)
+        cal = self.weights_dir / "calibration.json"
+        self.calibration = json.loads(cal.read_text(encoding="utf-8")) if cal.exists() else {}
+        m = self.reader.manifest or {}
+        self.version = m.get("version", "unversioned")
+
+    # ------------------------------------------------------------------ thresholds
+    def default_threshold(self) -> float | None:
+        """Site threshold if calibrated on hard data, else the value frozen on validation."""
+        if "threshold" in self.calibration:
+            return float(self.calibration["threshold"])
+        t = self.reader.thresholds.get("crnn", {}).get("threshold")
+        return None if t is None else float(t)
+
+    # ------------------------------------------------------------------ one frame
+    def read_frame(self, image: np.ndarray, localizer: str = "locnet", decoding: str = "beam",
+                   tta: bool = False, with_model_b: bool = True) -> FrameRead:
+        r = self.reader
+        corners, loc_ms = r.localize(image, localizer if (localizer != "locnet" or r.locnet is not None) else "hsv")
+        if corners is None:
+            return FrameRead("", 0.0, [], False, False, "no plate found", None, None, loc_ms, 0.0)
+        ok, why = plausible_quad(corners, image.shape)
+        crop = r.warp(image, corners)
+        t0 = time.perf_counter()
+        readings: dict[str, Reading] = {}
+        if r.crnn is not None:
+            readings["crnn"] = self._read_crnn(image, corners, crop, decoding, tta)
+        if with_model_b and r.svm is not None:
+            readings["svm"] = r.read_svm(crop)
+        primary = readings.get("crnn") or readings.get("svm")
+        rec_ms = (time.perf_counter() - t0) * 1000 if "crnn" not in readings else readings["crnn"].ms
+        text = normalize_plate(primary.text) if primary else ""
+        return FrameRead(text, primary.confidence if primary else 0.0, list(primary.char_conf) if primary else [],
+                         valid_format(text), ok, why, corners, crop, loc_ms, rec_ms,
+                         readings["svm"].text if "svm" in readings else "", readings)
+
+    def _read_crnn(self, image, corners, crop, decoding, tta) -> Reading:
+        r = self.reader
+        if not tta:
+            return r.read_crnn(crop, decoding)
+        # test-time augmentation: the crop plus slightly shifted / scaled quads, read in one batch
+        from .models.decode import decode_batch
+        t0 = time.perf_counter()
+        crops = [crop] + [r.warp(image, q) for q in _jitter_quads(corners)]
+        lp = r.crnn_log_probs(crops)
+        decoded = decode_batch(lp, "multihead" if r.crnn_head == "multihead" else decoding, r.beam_width,
+                               r.plate_lengths)
+        frames = [FrameRead(normalize_plate(d.text), d.confidence, list(d.char_probs), valid_format(normalize_plate(d.text)),
+                            True, "", None, None, 0, 0) for d in decoded]
+        text, conf, _, _ = vote(frames)
+        same = [d for d in decoded if normalize_plate(d.text) == text]
+        char_conf = list(same[0].char_probs) if same else list(decoded[0].char_probs)
+        ms = (time.perf_counter() - t0) * 1000
+        return Reading("crnn", text, char_conf, conf, ms, None, {"tta_views": len(crops)})
+
+    # ------------------------------------------------------------------ burst
+    def read_frames(self, images: list[np.ndarray], allowlist: set[str] | None = None, *,
+                    localizer: str = "locnet", decoding: str = "beam", tta: bool = False,
+                    min_confidence: float | None = None, with_model_b: bool = True) -> ReadResult:
+        t0 = time.perf_counter()
+        frames = [self.read_frame(im, localizer, decoding, tta, with_model_b) for im in images]
+        text, conf, _, n_exact = vote(frames)
+        candidates = [f for f in frames if f.text == text] or frames
+        best = max(candidates, key=lambda f: f.confidence) if candidates else None
+        threshold = min_confidence if min_confidence is not None else self.default_threshold()
+        accept = None if threshold is None else bool(conf >= threshold)
+        plausible = best is not None and best.plausible
+        warnings = []
+        if best is not None and not best.plausible and best.plausible_why:
+            warnings.append(f"plate region: {best.plausible_why}")
+        if images and min(images[0].shape[:2]) < 240:
+            warnings.append("low-resolution image")
+        if best is None or best.corners is None:
+            dec = GateDecision(REVIEW, "No plate found", "")
+        else:
+            dec = decide(text, accept, allowlist, plausible)
+        total = (time.perf_counter() - t0) * 1000
+        return ReadResult(text, conf, accept, dec, frames, best, n_exact, total, self.version, threshold, warnings)
+
+
+def _jitter_quads(corners: np.ndarray) -> list[np.ndarray]:
+    """Four extra views of the plate: grown, shrunk, shifted left and right by a few percent."""
+    c = np.asarray(corners, dtype=np.float32)
+    centre = c.mean(axis=0)
+    w = np.linalg.norm(c[1] - c[0])
+    out = [centre + (c - centre) * s for s in (1.06, 0.96)]
+    for dx in (-0.03, 0.03):
+        out.append(c + np.array([dx * w, 0], dtype=np.float32))
+    return out
+

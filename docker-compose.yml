@@ -1,0 +1,26 @@
+# One site: the REST API and the operator console share one event store.
+#   cp .env.example .env    # set PLATE_API_KEYS at least
+#   docker compose up -d
+services:
+  api:
+    build: .
+    image: plate-reader
+    env_file: .env
+    ports: ["8000:8000"]
+    volumes: ["plate-data:/data"]
+    restart: unless-stopped
+
+  console:
+    image: plate-reader
+    depends_on: [api]
+    env_file: .env
+    command: ["streamlit", "run", "app/app.py", "--server.address=0.0.0.0", "--server.port=8501",
+              "--server.headless=true", "--browser.gatherUsageStats=false"]
+    ports: ["8501:8501"]
+    volumes: ["plate-data:/data"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"]
+    restart: unless-stopped
+
+volumes:
+  plate-data:

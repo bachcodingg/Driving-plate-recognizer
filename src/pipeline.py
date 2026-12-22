@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 import torch
 
+from . import manifest
 from .data.dataset import to_tensor
 from .data.warp import denormalize_corners, warp_plate
 from .models.crnn import CRNN, MultiHeadRecognizer
@@ -23,15 +24,21 @@ from .models.locnet import LocNet
 
 
 def load_locnet(path: str | Path, device="cpu") -> LocNet:
-    ckpt = torch.load(path, map_location=device, weights_only=False)
+    ckpt = torch.load(path, map_location=device, weights_only=True)
     lc = ckpt["config"]["locnet"]
     m = LocNet(lc["channels"], lc["dropout"])
     m.load_state_dict(ckpt["state_dict"])
     return m.to(device).eval()
 
 
+def plate_lengths(path: str | Path) -> tuple[int, ...]:
+    """Plate lengths the recognizer was trained for (course model: 7; product model: 7 and 8)."""
+    ckpt = torch.load(path, map_location="cpu", weights_only=True)
+    return tuple(ckpt["config"]["crnn"].get("plate_lengths", [7]))
+
+
 def load_recognizer(path: str | Path, device="cpu") -> tuple[torch.nn.Module, str]:
-    ckpt = torch.load(path, map_location=device, weights_only=False)
+    ckpt = torch.load(path, map_location=device, weights_only=True)
     rc = ckpt["config"]["crnn"]
     if rc["head"] == "multihead":
         m: torch.nn.Module = MultiHeadRecognizer()
@@ -57,10 +64,13 @@ class Reading:
 
 
 class PlateReader:
-    def __init__(self, cfg: dict, weights_dir: str | Path | None = None, device: str = "cpu"):
+    def __init__(self, cfg: dict, weights_dir: str | Path | None = None, device: str = "cpu",
+                 verify: bool = False, backend: str = "torch", threads: int = 0):
         self.cfg = cfg
         self.device = torch.device(device)
         wd = Path(weights_dir or cfg["paths"]["weights_dir"])
+        # verify=True (product): refuse weight files that do not match weights/manifest.json
+        self.manifest = manifest.verify(wd, required=True) if verify else manifest.load(wd)
         self.loc_size = tuple(cfg["preprocess"]["loc_size"])
         self.crop_size = tuple(cfg["preprocess"]["crop_size"])
         self.mean, self.std = cfg["preprocess"]["mean"], cfg["preprocess"]["std"]
@@ -69,9 +79,16 @@ class PlateReader:
         self.locnet = load_locnet(wd / "locnet.pt", self.device) if (wd / "locnet.pt").exists() else None
         self.crnn, self.crnn_head = (load_recognizer(wd / "crnn.pt", self.device)
                                      if (wd / "crnn.pt").exists() else (None, "ctc"))
+        self.plate_lengths = plate_lengths(wd / "crnn.pt") if self.crnn is not None else (7,)
         self.svm = HOGSVMRecognizer.load(wd / "hog_svm.joblib") if (wd / "hog_svm.joblib").exists() else None
         tpath = wd / "thresholds.json"
         self.thresholds = json.loads(tpath.read_text(encoding="utf-8")) if tpath.exists() else {}
+        # backend "onnx": run LocNet and the CRNN with ONNX Runtime (faster on CPU) when exported
+        self.onnx = None
+        if backend == "onnx" and (wd / "crnn.onnx").exists() and (wd / "locnet.onnx").exists():
+            from .onnx_backend import OnnxNets
+            self.onnx = OnnxNets(wd, threads)
+        self.backend = "onnx" if self.onnx is not None else "torch"
         self.sizes_mb = {name: file_size_mb(wd / f) for name, f in
                          [("locnet", "locnet.pt"), ("crnn", "crnn.pt"), ("svm", "hog_svm.joblib")] if (wd / f).exists()}
 
@@ -80,6 +97,10 @@ class PlateReader:
     def localize_locnet(self, image: np.ndarray) -> np.ndarray:
         h0, w0 = image.shape[:2]
         x = cv2.resize(image, (self.loc_size[1], self.loc_size[0]), interpolation=cv2.INTER_AREA)
+        if self.onnx is not None:
+            from .onnx_backend import normalize
+            pred = self.onnx.run_locnet(normalize(x, self.mean, self.std)[None])[0]
+            return denormalize_corners(pred, w0, h0)
         pred = self.locnet(to_tensor(x, self.mean, self.std)[None].to(self.device))[0].cpu().numpy()
         return denormalize_corners(pred, w0, h0)
 
@@ -103,6 +124,9 @@ class PlateReader:
 
     @torch.no_grad()
     def crnn_log_probs(self, crops: list[np.ndarray]) -> np.ndarray:
+        if self.onnx is not None:
+            from .onnx_backend import normalize
+            return self.onnx.run_crnn(np.stack([normalize(c, self.mean, self.std) for c in crops]))
         x = torch.stack([to_tensor(c, self.mean, self.std) for c in crops]).to(self.device)
         return self.crnn(x).float().cpu().numpy()
 
@@ -111,7 +135,8 @@ class PlateReader:
             raise RuntimeError("weights/crnn.pt not found")
         t0 = time.perf_counter()
         lp = self.crnn_log_probs([crop])
-        d: Decoded = decode_batch(lp, "multihead" if self.crnn_head == "multihead" else method, self.beam_width)[0]
+        d: Decoded = decode_batch(lp, "multihead" if self.crnn_head == "multihead" else method, self.beam_width,
+                                  self.plate_lengths)[0]
         ms = (time.perf_counter() - t0) * 1000
         return Reading("crnn", d.text, d.char_probs, d.confidence, ms, self._accept("crnn", d.confidence))
 

@@ -3,6 +3,7 @@
 data
 runs
 reports
+!reports/results
 notebooks
 tests
 docs

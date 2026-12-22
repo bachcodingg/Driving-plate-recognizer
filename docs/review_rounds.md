@@ -1,0 +1,45 @@
+# Commercial readiness review: three rounds
+
+Each round reviews the plan (`docs/product_plan.md`) and the code from three angles, then fixes what it finds.
+
+- **Judge:** are the claims backed by evidence, and would I sign off on selling this?
+- **Product owner:** can a customer buy, install, use and trust it?
+- **Senior engineer:** is the code safe, maintainable and operable in the field?
+
+Findings are numbered by round: R1-J1 is round 1, judge, item 1. The **Fix** column says what changed, and where.
+
+---
+
+## Round 1: from model to system
+
+### Judge
+
+| # | Finding | Fix |
+|---|---|---|
+| R1-J1 | Accuracy on hard images is 70.3% end to end. The frozen threshold auto-accepts wrong reads. Not sellable as it stands. | Taken up in round 2: fine-tuning, calibration and a new holdout. |
+| R1-J2 | **Root cause found:** every training image came from `ccpd_base` (easy daylight). Hard conditions were seen only through augmentation. That explains the drop from 99.6% on val to 70.3% on test. | Round 2: fine-tune on hard images that are outside every frozen split. |
+| R1-J3 | The plan called the dataset licence an open P0 risk without checking it. | Checked: the CCPD README and LICENSE put the dataset and code under the **MIT licence**, which allows commercial use. Still open: whether MIT terms extend to trained weights, and the privacy status of real plates in the images. Both go to a lawyer. Plan updated. |
+| R1-J4 | Nothing ties a set of weights to the metrics claimed for it. No version, no hash. | `weights/manifest.json` records the version, the SHA-256 of every model file and the metrics. `scripts/make_manifest.py` builds it; `src/manifest.py` checks it. |
+
+### Product owner
+
+| # | Finding | Fix |
+|---|---|---|
+| R1-P1 | No integration surface: a parking or billing system can't call the reader. | REST API in `src/service/api.py`: reads, events, review queue, allowlist, stats, audit and model info. Interactive docs at `/docs`. |
+| R1-P2 | Events disappear when the browser closes. Nobody can work through uncertain reads. There's no record of who opened the gate manually. | `src/store.py`: an on-site SQLite event store, a review queue (pending, then resolved with operator name and corrected plate), and an audit table for every operator action. |
+| R1-P3 | The allowlist is a text box per browser session: not shared and lost on refresh. | The allowlist is stored, with labels and validity dates (visitor passes). The console and API edit the same list, and every change is audited. |
+| R1-P4 | Gates see 10 to 25 frames per car, but the product reads one photo. | `src/engine.py` reads a burst and votes per character, weighted by confidence. Both the console (multi-file upload) and the API (`images` list) accept bursts. |
+| R1-P5 | No way to install it at a customer site. | Docker image (API by default) and `docker-compose.yml` with the API and console sharing one data volume. `.env.example` lists every setting. |
+| R1-P6 | No barrier control or notifications. | `src/service/outputs.py`: HMAC-signed webhooks for each event, plus an HTTP trigger to the barrier controller on OPEN, including manual opens from the review queue. |
+
+### Senior engineer
+
+| # | Finding | Fix |
+|---|---|---|
+| R1-C1 | `torch.load(weights_only=False)` and `joblib.load` unpickle files, so a swapped weight file runs arbitrary code. Over-the-air model updates make this a real attack path. | `weights_only=True` for both checkpoints. Every model file is checked against its SHA-256 in the manifest before loading (`PLATE_VERIFY_WEIGHTS=1`, on in Docker). Tamper test in `tests/test_product.py`. |
+| R1-C2 | Uploads are decoded with no size, pixel or format limits (decompression-bomb risk). | `src/imageio.py`: byte limit, 40 MP pixel limit, format allowlist, minimum size, EXIF rotation. Used by both the console and the API. |
+| R1-C3 | Business logic (pipeline, decisions, logging) lives inside the Streamlit file. | A single `ReadEngine` is shared by the console and the API, so the UI only renders. |
+| R1-C4 | No authentication. | API keys (`X-API-Key`, constant-time compare). The API is secure by default: with no keys configured, every `/v1` call is refused. Operator identity is required for every state change. |
+| R1-C5 | The container runs as root and gives no logs a site engineer can read. | A non-root user (uid 10001), a data volume, healthchecks, JSON request logs with request IDs. |
+| R1-C6 | No retention: plate data would be kept forever. | `PLATE_RETENTION_DAYS` (default 30) runs an hourly purge, which is audited. Pending reviews are never purged. |
+| R1-C7 | New code has no tests. | 11 tests: voting, store, decoding limits, manifest tampering, API auth, the read, review and allowlist flow, and bad input. |

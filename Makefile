@@ -3,7 +3,7 @@ PY ?= python
 CFG ?= config.yaml
 
 .PHONY: help install font split stats eda cache train-loc train-crnn train-svm train ablations \
-        eval-val eval-test eval-ood eval figures samples app test smoke docker-build docker-run clean-synthetic
+        eval-val eval-test eval-ood eval figures samples app api manifest test smoke docker-build docker-run clean-synthetic
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -70,11 +70,17 @@ test: ## unit + smoke tests
 smoke: ## run the whole pipeline on a tiny synthetic dataset
 	$(PY) scripts/smoke_pipeline.py
 
-docker-build: ## CPU image with the GUI
+api: ## run the REST API on http://localhost:8000 (docs at /docs); needs PLATE_API_KEYS
+	$(PY) -m uvicorn src.service.api:app --host 127.0.0.1 --port 8000
+
+manifest: ## hash the release weights into weights/manifest.json (VERSION=x.y.z)
+	$(PY) scripts/make_manifest.py --version $(VERSION)
+
+docker-build: ## CPU image (API by default, console via docker compose)
 	docker build -t plate-reader .
 
-docker-run: ## run the GUI container on http://localhost:8501
-	docker run --rm -p 8501:8501 -v $(CURDIR)/weights:/app/weights plate-reader
+docker-run: ## API on :8000 and console on :8501, shared event store (needs .env)
+	docker compose up -d
 
 clean-synthetic:
 	rm -rf data/synthetic

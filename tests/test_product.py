@@ -1,0 +1,247 @@
+"""Product layer: voting, store, safe decoding, weight manifest and the REST API."""
+import io
+import json
+import shutil
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from src import manifest
+from src.engine import FrameRead, vote
+from src.imageio import ImageError, decode_image
+from src.store import Store
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def fr(text, conf, chars=None, valid=True):
+    return FrameRead(text, conf, chars or [conf] * len(text), valid, True, "", None, None, 1.0, 1.0)
+
+
+# ---------------------------------------------------------------- voting
+def test_vote_single_frame_is_identity():
+    t, c, _, n = vote([fr("皖A12345", 0.9)])
+    assert (t, round(c, 3), n) == ("皖A12345", 0.9, 1)
+
+
+def test_vote_fixes_one_bad_frame():
+    frames = [fr("皖A12345", 0.95), fr("皖A12845", 0.6), fr("皖A12345", 0.9)]
+    t, c, shares, n = vote(frames)
+    assert t == "皖A12345" and n == 2
+    assert 0 < c < 0.95 and min(shares) < 1
+
+
+def test_vote_ignores_invalid_reads():
+    frames = [fr("皖UYN", 0.99, valid=False), fr("皖A12345", 0.7)]
+    assert vote(frames)[0] == "皖A12345"
+
+
+def test_vote_all_invalid_returns_best_guess():
+    t, c, _, _ = vote([fr("皖UYN", 0.4, valid=False), fr("皖1R", 0.2, valid=False)])
+    assert t == "皖UYN"
+
+
+# ---------------------------------------------------------------- safe decoding
+def _jpeg(w=320, h=200):
+    buf = io.BytesIO()
+    Image.new("RGB", (w, h), (10, 20, 30)).save(buf, "JPEG")
+    return buf.getvalue()
+
+
+def test_decode_image_limits():
+    assert decode_image(_jpeg()).shape == (200, 320, 3)
+    with pytest.raises(ImageError):
+        decode_image(b"not an image at all")
+    with pytest.raises(ImageError):
+        decode_image(_jpeg(40, 30))
+    with pytest.raises(ImageError):
+        decode_image(_jpeg(), max_bytes=100)
+    with pytest.raises(ImageError):
+        decode_image(b"")
+
+
+# ---------------------------------------------------------------- manifest
+def test_manifest_detects_tampering(tmp_path):
+    (tmp_path / "thresholds.json").write_text("{}")
+    with pytest.raises(manifest.ManifestError):
+        manifest.verify(tmp_path)                       # no manifest
+    (tmp_path / manifest.MANIFEST).write_text(json.dumps(manifest.build(tmp_path, "t")))
+    assert manifest.verify(tmp_path)["version"] == "t"
+    (tmp_path / "thresholds.json").write_text('{"evil": 1}')
+    with pytest.raises(manifest.ManifestError):
+        manifest.verify(tmp_path)
+
+
+# ---------------------------------------------------------------- store
+def _result(plate="皖A12345", decision="OPEN"):
+    return {"plate": plate, "confidence": 0.97, "decision": decision, "reason": "r", "matched_plate": None,
+            "model_b": "", "frames": 1, "latency_ms": 50.0, "model_version": "t"}
+
+
+def test_store_events_reviews_and_audit():
+    st = Store(":memory:")
+    a = st.add_event(_result())
+    b = st.add_event(_result("皖A12845", "REVIEW"), crop_jpeg=b"jpg")
+    assert [e["id"] for e in st.pending_reviews()] == [b]
+    e = st.resolve(b, "open", "alice", plate="皖A12345")
+    assert e["status"] == "resolved" and e["final_plate"] == "皖A12345" and e["operator"] == "alice"
+    assert st.pending_reviews() == []
+    assert st.labelled_examples()[0]["final_plate"] == "皖A12345"
+    assert st.stats()["operator_corrections"] == 1
+    assert st.audit_log()[0]["action"] == "resolve_event"
+    assert [x["id"] for x in st.list_events(plate="a12345")] == [b, a]
+    with pytest.raises(ValueError):
+        st.resolve(a, "maybe", "alice")
+    with pytest.raises(KeyError):
+        st.resolve(999, "open", "alice")
+
+
+def test_store_allowlist_validity_and_purge():
+    st = Store(":memory:")
+    today = datetime.now(timezone.utc).date()
+    st.upsert_plate("皖A12345", "admin")
+    st.upsert_plate("皖B00001", "admin", valid_until=str(today - timedelta(days=1)))   # expired
+    st.upsert_plate("皖C00002", "admin", valid_from=str(today + timedelta(days=1)))    # not yet
+    st.upsert_plate("皖D00003", "admin", valid_from=str(today), valid_until=str(today))  # today only
+    assert st.active_plates() == {"皖A12345", "皖D00003"}
+    assert st.remove_plate("皖a 12345", "admin") and not st.remove_plate("皖A12345", "admin")
+    st.add_event(_result())
+    st._conn.execute("UPDATE events SET ts = '2000-01-01T00:00:00+00:00'")
+    assert st.purge(30) == 1 and st.list_events() == []
+
+
+# ---------------------------------------------------------------- API
+@pytest.fixture(scope="module")
+def api(tmp_path_factory):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from src.engine import ReadEngine
+    from src.service.api import create_app
+    from src.service.outputs import Outputs
+    from src.settings import Settings
+
+    wd = tmp_path_factory.mktemp("weights")
+    for f in ("locnet.pt", "crnn.pt", "thresholds.json"):
+        if (ROOT / "weights" / f).exists():
+            shutil.copy2(ROOT / "weights" / f, wd / f)
+    (wd / manifest.MANIFEST).write_text(json.dumps(manifest.build(wd, "test-1")))
+    s = Settings(api_keys=("secret-key",), db_path=Path(":memory:"), weights_dir=wd, tta=False,
+                 verify_weights=True)
+    engine = ReadEngine(s.config_path, wd, verify=True)
+    calls = []
+
+    class Recorder(Outputs):
+        def event(self, payload):
+            calls.append(("event", payload))
+
+        def open_gate(self, lane, event_id, reason):
+            calls.append(("open", lane, event_id))
+
+    app = create_app(s, engine=engine, store=Store(":memory:"), outputs=Recorder())
+    with TestClient(app) as c:
+        c.calls = calls
+        yield c
+
+
+H = {"X-API-Key": "secret-key", "X-Operator": "tester"}
+
+
+def _plate_image():
+    rng = np.random.default_rng(0)
+    img = (rng.random((720, 1160, 3)) * 60).astype(np.uint8)
+    img[500:560, 400:600] = (20, 60, 170)  # a blue rectangle where a plate would be
+    buf = io.BytesIO()
+    Image.fromarray(img).save(buf, "JPEG")
+    return buf.getvalue()
+
+
+def test_api_health_and_auth(api):
+    assert api.get("/healthz").json() == {"status": "ok"}
+    assert api.get("/readyz").json()["model_version"] == "test-1"
+    assert api.get("/v1/events").status_code == 401
+    assert api.get("/v1/events", headers={"X-API-Key": "wrong"}).status_code == 401
+    assert api.get("/v1/events", headers=H).status_code == 200
+
+
+def test_api_read_review_allowlist_flow(api):
+    if not (ROOT / "weights" / "crnn.pt").exists():
+        pytest.skip("trained weights not present")
+    img = _plate_image()
+    r = api.post("/v1/reads", headers=H, files=[("images", ("a.jpg", img, "image/jpeg")),
+                                                ("images", ("b.jpg", img, "image/jpeg"))],
+                 data={"lane": "north"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["frames"] == 2 and body["lane"] == "north" and body["event_id"] > 0
+    assert body["decision"] in {"OPEN", "ACCEPT", "DENY", "REVIEW"}
+    assert api.get(f"/v1/events/{body['event_id']}", headers=H).json()["plate"] == body["plate"]
+    assert api.get(f"/v1/events/{body['event_id']}/crop", headers=H).headers["content-type"] == "image/jpeg"
+    # operator resolves it (manual open) -> audit trail + gate trigger
+    res = api.post(f"/v1/events/{body['event_id']}/resolve", headers=H,
+                   json={"action": "OPEN", "plate": "皖A12345", "note": "checked camera"})
+    assert res.status_code == 200 and res.json()["final_plate"] == "皖A12345"
+    assert ("open", "north", body["event_id"]) in api.calls
+    assert api.get("/v1/audit", headers=H).json()[0]["actor"] == "tester"
+    # allowlist CRUD
+    assert api.put("/v1/allowlist/皖A12345", headers=H, json={"label": "staff"}).status_code == 200
+    assert [p["plate"] for p in api.get("/v1/allowlist", headers=H).json()] == ["皖A12345"]
+    assert api.delete("/v1/allowlist/皖A12345", headers=H).status_code == 200
+    assert api.get("/v1/stats", headers=H).json()["events"] >= 1
+    assert api.get("/v1/model", headers=H).json()["version"] == "test-1"
+
+
+def test_api_rejects_bad_input(api):
+    bad = api.post("/v1/reads", headers=H, files=[("images", ("x.jpg", b"garbage", "image/jpeg"))])
+    assert bad.status_code == 422
+    assert api.post("/v1/events/1/resolve", headers={"X-API-Key": "secret-key"},
+                    json={"action": "OPEN"}).status_code == 422          # no operator
+    assert api.post("/v1/events/99999/resolve", headers=H, json={"action": "OPEN"}).status_code == 404
+
+
+# ---------------------------------------------------------------- active learning
+def test_export_reviews_feeds_training(tmp_path):
+    import sys
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from export_reviews import export
+
+    from src.imageio import encode_jpeg
+    from src.train.finetune import ReviewCrops
+    from src.utils.config import load_config
+
+    db = tmp_path / "e.sqlite3"
+    st = Store(db)
+    crop = encode_jpeg(np.full((48, 160, 3), 120, np.uint8))
+    a = st.add_event(_result("皖A12845", "REVIEW"), crop_jpeg=crop)
+    st.add_event(_result("皖B11111", "REVIEW"), crop_jpeg=crop)          # never resolved: not exported
+    st.resolve(a, "OPEN", "alice", plate="皖A12345")
+    st.close()
+    out = tmp_path / "reviews"
+    assert export(db, out) == 1 and export(db, out) == 0                 # idempotent
+    ds = ReviewCrops(load_config(ROOT / "config.yaml"), out)
+    x, y, text = ds[0]
+    assert x.shape == (3, 48, 160) and text == "皖A12345" and len(y) == 7
+
+
+# ---------------------------------------------------------------- ONNX backend
+def test_onnx_backend_matches_torch(tmp_path):
+    pytest.importorskip("onnxruntime")
+    if not (ROOT / "weights" / "crnn.pt").exists():
+        pytest.skip("trained weights not present")
+    from src.engine import ReadEngine
+    from src.onnx_backend import export
+    from src.utils.config import load_config
+
+    for f in ("locnet.pt", "crnn.pt", "thresholds.json"):
+        shutil.copy2(ROOT / "weights" / f, tmp_path / f)
+    export(tmp_path, load_config(ROOT / "config.yaml"))
+    img = decode_image(_plate_image())
+    t = ReadEngine(ROOT / "config.yaml", tmp_path, backend="torch").read_frames([img], tta=True, with_model_b=False)
+    o_eng = ReadEngine(ROOT / "config.yaml", tmp_path, backend="onnx")
+    assert o_eng.reader.backend == "onnx"
+    o = o_eng.read_frames([img], tta=True, with_model_b=False)
+    assert o.plate == t.plate and abs(o.confidence - t.confidence) < 1e-3
+    assert np.abs(o.best.corners - t.best.corners).max() < 0.5
