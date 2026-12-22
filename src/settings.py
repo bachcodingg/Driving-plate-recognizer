@@ -1,0 +1,47 @@
+"""Runtime settings for the product (API, console, store), read from environment variables.
+
+Every setting has a safe default so the console runs after cloning. In production set at least
+PLATE_API_KEYS and PLATE_DB_PATH (see docs/operations.md).
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .utils.config import REPO_ROOT
+
+
+def _env(name: str, default: str) -> str:
+    return os.environ.get(name, default)
+
+
+def _path(value: str) -> Path:
+    p = Path(value)
+    return p if p.is_absolute() else REPO_ROOT / p
+
+
+@dataclass(frozen=True)
+class Settings:
+    config_path: Path = field(default_factory=lambda: _path(_env("PLATE_CONFIG", "config.yaml")))
+    weights_dir: Path = field(default_factory=lambda: _path(_env("PLATE_WEIGHTS_DIR", "weights")))
+    db_path: Path = field(default_factory=lambda: _path(_env("PLATE_DB_PATH", "var/plate_events.sqlite3")))
+    # comma-separated API keys; empty = API refuses every request except health checks
+    api_keys: tuple[str, ...] = field(default_factory=lambda: tuple(
+        k.strip() for k in _env("PLATE_API_KEYS", "").split(",") if k.strip()))
+    # site threshold for the CRNN; empty = the calibrated value in weights/thresholds.json
+    min_confidence: float | None = field(default_factory=lambda: (
+        float(_env("PLATE_MIN_CONFIDENCE", "")) if _env("PLATE_MIN_CONFIDENCE", "") else None))
+    localizer: str = field(default_factory=lambda: _env("PLATE_LOCALIZER", "locnet"))
+    tta: bool = field(default_factory=lambda: _env("PLATE_TTA", "1") not in ("0", "false", "no"))
+    retention_days: int = field(default_factory=lambda: int(_env("PLATE_RETENTION_DAYS", "30")))
+    store_crops: bool = field(default_factory=lambda: _env("PLATE_STORE_CROPS", "1") not in ("0", "false", "no"))
+    max_upload_mb: float = field(default_factory=lambda: float(_env("PLATE_MAX_UPLOAD_MB", "15")))
+    max_frames: int = field(default_factory=lambda: int(_env("PLATE_MAX_FRAMES", "16")))
+    verify_weights: bool = field(default_factory=lambda: _env("PLATE_VERIFY_WEIGHTS", "1") not in ("0", "false", "no"))
+    backend: str = field(default_factory=lambda: _env("PLATE_BACKEND", "onnx"))   # onnx | torch
+    threads: int = field(default_factory=lambda: int(_env("PLATE_TORCH_THREADS", "0")))
+
+
+def get_settings() -> Settings:
+    return Settings()

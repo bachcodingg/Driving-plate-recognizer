@@ -37,3 +37,8 @@ app/fonts/*.ttf
 .vscode/
 .idea/
 .DS_Store
+
+# product runtime data (event store)
+var/
+*.sqlite3
+.env

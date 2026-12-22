@@ -53,8 +53,11 @@ def greedy_ids(log_probs: np.ndarray) -> list[int]:
 
 
 def beam_ids(log_probs: np.ndarray, beam_width: int = 5, length: int = PLATE_LEN,
-             grammar: bool = True, prune: float = 1e-4) -> list[int] | None:
-    """CTC prefix beam search. Returns the best complete prefix, or None if none is complete."""
+             grammar: bool = True, prune: float = 1e-4, lengths: tuple[int, ...] | None = None) -> list[int] | None:
+    """CTC prefix beam search. Returns the best complete prefix, or None if none is complete.
+    `lengths` allows several plate lengths (e.g. (7, 8) for blue and green plates); default (length,)."""
+    lengths = tuple(lengths or (length,))
+    length = max(lengths)
     T, C = log_probs.shape
     log_prune = math.log(prune)
     # beams: prefix -> (log P ending in blank, log P ending in non-blank)
@@ -88,7 +91,7 @@ def beam_ids(log_probs: np.ndarray, beam_width: int = 5, length: int = PLATE_LEN
                     add(prefix + (c,), NEG_INF, total + p)
         ranked = sorted(nxt.items(), key=lambda kv: _logsumexp(*kv[1]), reverse=True)
         beams = {k: (v[0], v[1]) for k, v in ranked[:max(beam_width, 1)]}
-    complete = [(k, _logsumexp(*v)) for k, v in beams.items() if len(k) == length]
+    complete = [(k, _logsumexp(*v)) for k, v in beams.items() if len(k) in lengths]
     if not complete:
         return None
     return list(max(complete, key=lambda kv: kv[1])[0])
@@ -144,8 +147,9 @@ def greedy_decode(log_probs: np.ndarray) -> Decoded:
     return Decoded(decode_ids(ids), ids, char_probs(log_probs, ids))
 
 
-def beam_decode(log_probs: np.ndarray, beam_width: int = 5, length: int = PLATE_LEN) -> Decoded:
-    ids = beam_ids(log_probs, beam_width, length)
+def beam_decode(log_probs: np.ndarray, beam_width: int = 5, length: int = PLATE_LEN,
+                lengths: tuple[int, ...] | None = None) -> Decoded:
+    ids = beam_ids(log_probs, beam_width, length, lengths=lengths)
     if ids is None:  # no grammatical 7-char path: fall back to greedy, confidence will be low
         return greedy_decode(log_probs)
     return Decoded(decode_ids(ids), ids, char_probs(log_probs, ids))
@@ -168,10 +172,12 @@ def multihead_decode(log_probs: np.ndarray, grammar: bool = True) -> Decoded:
     return Decoded(decode_ids(ids), ids, probs)
 
 
-def decode_batch(log_probs: np.ndarray, method: str = "beam", beam_width: int = 5) -> list[Decoded]:
-    """Decode a batch (N, T, C). method: beam | greedy | multihead."""
+def decode_batch(log_probs: np.ndarray, method: str = "beam", beam_width: int = 5,
+                 lengths: tuple[int, ...] | None = None) -> list[Decoded]:
+    """Decode a batch (N, T, C). method: beam | greedy | multihead. `lengths`: allowed plate lengths
+    for the beam search (default 7, the blue plate; the product model also allows 8, green plates)."""
     if method == "multihead":
         return [multihead_decode(lp) for lp in log_probs]
     if method == "greedy":
         return [greedy_decode(lp) for lp in log_probs]
-    return [beam_decode(lp, beam_width) for lp in log_probs]
+    return [beam_decode(lp, beam_width, lengths=lengths) for lp in log_probs]

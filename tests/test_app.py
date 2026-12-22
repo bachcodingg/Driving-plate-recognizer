@@ -10,6 +10,12 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 APP = Path(__file__).resolve().parents[1] / "app" / "app.py"
 
 
+@pytest.fixture(autouse=True)
+def isolated_db(tmp_path, monkeypatch):
+    # the console writes to the on-site event store: keep tests out of var/
+    monkeypatch.setenv("PLATE_DB_PATH", str(tmp_path / "events.sqlite3"))
+
+
 def test_app_renders_without_weights():
     at = AppTest.from_file(str(APP), default_timeout=60).run()
     assert not at.exception
@@ -17,6 +23,7 @@ def test_app_renders_without_weights():
 
 
 def test_app_reads_sample_with_trained_weights(synth_cfg, tmp_path):
+    from src.store import Store
     from src.train import train_crnn, train_loc, train_svm
 
     wd = Path(synth_cfg["paths"]["weights_dir"])
@@ -25,6 +32,7 @@ def test_app_reads_sample_with_trained_weights(synth_cfg, tmp_path):
         train_crnn.train(synth_cfg)
         train_svm.train(synth_cfg)
     sample_dir = APP.parent / "samples"
+    sample_dir.mkdir(exist_ok=True)
     img = next(Path(synth_cfg["paths"]["ccpd_root"]).rglob("*.jpg"))
     dst = sample_dir / "zz_smoke_test.jpg"
     shutil.copy2(img, dst)
@@ -32,11 +40,22 @@ def test_app_reads_sample_with_trained_weights(synth_cfg, tmp_path):
         at = AppTest.from_file(str(APP), default_timeout=120)
         at.run()
         at.text_input(key="weights_dir").set_value(str(wd)).run()
+        at.text_input(key="operator").set_value("tester").run()
         at.radio(key="input_src").set_value("bundled sample").run()
         at.selectbox[0].set_value(dst).run()
         at.radio(key="localizer").set_value("LocNet (CNN)").run()
         assert not at.exception, at.exception
         subheaders = [s.value for s in at.subheader]
         assert "Model A: CRNN" in subheaders and "Model B: HOG + SVM" in subheaders
+        # every read lands in the on-site event store with a gate decision
+        import os
+        events = Store(os.environ["PLATE_DB_PATH"]).list_events()
+        assert events and events[0]["decision"] in {"OPEN", "ACCEPT", "DENY", "REVIEW"}
+        # engineer view, test-time augmentation and a stricter threshold never crash
+        at.toggle(key="engineer").set_value(True).run()
+        at.toggle(key="tta").set_value(True).run()
+        if any(sl.key == "min_conf" for sl in at.slider):   # only drawn when a threshold exists
+            at.slider(key="min_conf").set_value(0.99).run()
+        assert not at.exception, at.exception
     finally:
         dst.unlink(missing_ok=True)
