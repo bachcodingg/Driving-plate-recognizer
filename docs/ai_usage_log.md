@@ -1,6 +1,6 @@
 # AI usage log
 
-Log AI tool use as it happens. The report's AI declaration is written from this table.
+Log AI tool use as it happens. The report's AI declaration is written from this table
 
 | Date | Member | Tool | Task | What was kept |
 |---|---|---|---|---|
