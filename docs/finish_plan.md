@@ -18,8 +18,9 @@ The LocNet fine-tune was the slow step: about 15 minutes or more per epoch on th
 ## Week 1: finish the model release (round 2)
 
 ### Day 1: LocNet fine-tune
-- Add a pre-resized image cache to `src/train/finetune.py`: decode each image once at half size and store it as JPEG quality 95 in `data/cache/loc/`. Epochs then read about 50 KB files instead of decoding 200 KB ones, which is roughly 3x faster.
-- Run `python -m src.train.finetune locnet --epochs 6 --workers 3` overnight on the GPU environment. Expect about 1 to 1.5 h with the cache, about 2 h without.
+- **Done (2026-12-26):** half-size image cache (`python -m src.train.finetune loccache`, 38,475 images, 2.4 GB in `data/cache/loc/`, built in about 2.5 minutes).
+- **Done (2026-12-26):** the run saves its state after every epoch. After a crash or power loss, repeat the same command with `--resume`.
+- **Started (2026-12-26), result pending:** `python -m src.train.finetune locnet --epochs 6 --workers 5`. On the laptop GPU (RTX 3050, 4 GB) an epoch takes about 8 minutes. Keep the laptop plugged in.
 - **Fallback:** the Kaggle T4 pipeline that already exists (`scripts/kaggle/build_kernel.py`). It needs your go-ahead to push code.
 - **Exit:** `build/release/locnet.pt` with calibration IoU above the start value of 0.783.
 

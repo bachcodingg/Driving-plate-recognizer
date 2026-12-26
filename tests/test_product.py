@@ -226,6 +226,72 @@ def test_export_reviews_feeds_training(tmp_path):
     assert x.shape == (3, 48, 160) and text == "皖A12345" and len(y) == 7
 
 
+# ---------------------------------------------------------------- LocNet image cache
+def test_loc_cache_matches_direct_decode(tmp_path, monkeypatch):
+    import pandas as pd
+
+    from src.data.dataset import LocDataset
+    from src.imageio import encode_jpeg
+    from src.train import finetune as ft
+
+    yy, xx = np.mgrid[0:1160, 0:720]
+    img = np.stack([xx * 255 // 719, yy * 255 // 1159, (xx + yy) * 255 // 1878], -1).astype(np.uint8)
+    (tmp_path / "a.jpg").write_bytes(encode_jpeg(img, 95))
+    row = {"path": "a.jpg", "tl_x": 200, "tl_y": 500, "tr_x": 400, "tr_y": 510,
+           "br_x": 400, "br_y": 580, "bl_x": 200, "bl_y": 570}
+    df = pd.DataFrame([row])
+    df.to_csv(tmp_path / "product_train.csv", index=False)
+    for name, value in (("DATA", tmp_path), ("SPLITS", tmp_path), ("LOC_CACHE", tmp_path / "loc")):
+        monkeypatch.setattr(ft, name, value)
+    cfg = ft.product_cfg()
+    direct = LocDataset(cfg, "product_train", train=True, df=df)
+    cached = ft.CachedLocDataset(cfg, "product_train", train=True, df=df)
+    assert np.array_equal(cached.half_size_image("a.jpg"), direct.half_size_image("a.jpg"))   # no cache yet
+    ft.build_loc_cache(workers=1)
+    assert ft.loc_cache_path("a.jpg").exists()
+    (x1, y1), (x2, y2) = direct[0], cached[0]
+    assert np.array_equal(y1.numpy(), y2.numpy())                        # same target corners
+    assert float((x1 - x2).abs().mean()) < 0.05                          # JPEG q95 noise only
+
+
+def test_locnet_finetune_resumes_after_crash(tmp_path, monkeypatch):
+    if not (ROOT / "weights" / "locnet.pt").exists():
+        pytest.skip("trained weights not present")
+    import pandas as pd
+    import torch
+
+    from src.imageio import encode_jpeg
+    from src.train import finetune as ft
+
+    (tmp_path / "a.jpg").write_bytes(encode_jpeg(np.full((1160, 720, 3), 90, np.uint8)))
+    row = {"path": "a.jpg", "tl_x": 200, "tl_y": 500, "tr_x": 400, "tr_y": 510,
+           "br_x": 400, "br_y": 580, "bl_x": 200, "bl_y": 570}
+    for split in ("product_train", "product_calib"):
+        pd.DataFrame([row] * 4).to_csv(tmp_path / f"{split}.csv", index=False)
+    for name, value in (("DATA", tmp_path), ("SPLITS", tmp_path), ("LOC_CACHE", tmp_path / "loc")):
+        monkeypatch.setattr(ft, name, value)
+    cfg = ft.product_cfg([f"paths.runs_dir={(tmp_path / 'runs').as_posix()}"])
+    ious = iter([0.5, 0.6, None, 0.55])                # start, epoch 0 (best), crash in epoch 1, epoch 1 again
+
+    def fake_eval(*_):
+        iou = next(ious)
+        if iou is None:
+            raise RuntimeError("power loss")
+        return {"loss": 0.0, "iou": iou}
+
+    monkeypatch.setattr(ft, "eval_loc", fake_eval)
+    out, args = tmp_path / "release", dict(epochs=2, lr=1e-4, batch=2, workers=0)
+    with pytest.raises(RuntimeError, match="power loss"):
+        ft.finetune_locnet(cfg, out, **args)
+    saved = torch.load(out / "locnet_resume.pt", weights_only=True)
+    assert saved["epoch"] == 0 and not (out / "locnet.pt").exists()
+    ft.finetune_locnet(cfg, out, resume=True, **args)
+    final = torch.load(out / "locnet.pt", weights_only=True)
+    assert final["val"] == {"calib_iou": 0.6, "start_iou": 0.5}          # best epoch and start score survive
+    assert all(torch.equal(v.cpu(), saved["best_state"][k].cpu()) for k, v in final["state_dict"].items())
+    assert not (out / "locnet_resume.pt").exists()
+
+
 # ---------------------------------------------------------------- ONNX backend
 def test_onnx_backend_matches_torch(tmp_path):
     pytest.importorskip("onnxruntime")
