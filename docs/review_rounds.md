@@ -43,3 +43,32 @@ Findings are numbered by round: R1-J1 is round 1, judge, item 1. The **Fix** col
 | R1-C5 | The container runs as root and gives no logs a site engineer can read. | A non-root user (uid 10001), a data volume, healthchecks, JSON request logs with request IDs. |
 | R1-C6 | No retention: plate data would be kept forever. | `PLATE_RETENTION_DAYS` (default 30) runs an hourly purge, which is audited. Pending reviews are never purged. |
 | R1-C7 | New code has no tests. | 11 tests: voting, store, decoding limits, manifest tampering, API auth, the read, review and allowlist flow, and bad input. |
+
+---
+
+## Round 2: accuracy (release 1.0.0-rc1)
+
+Numbers come from `reports/results/holdout/` (7,600 images never used for training, model selection or calibration).
+
+### Judge
+
+| # | Finding | Fix |
+|---|---|---|
+| R2-J1 | Hard-image accuracy was not sellable (R1-J1, R1-J2). | Both networks fine-tuned on hard images and green plates outside every frozen split. Holdout plate accuracy 66.1% → 94.4%. Easy daylight went from 100% to 99.8% (1 of 600 images wrong). |
+| R2-J2 | The old accept threshold let wrong reads through: 79.7% accuracy on accepted holdout reads. | Threshold recalibrated on `product_calib`. The gate decides 86.0% of images automatically, 99.4% of them correctly (95% CI 99.1 to 99.5). |
+| R2-J3 | **Open:** 41 automatic decisions were wrong. Blur (98.2%) and dark / bright (98.9%) are below 99% on their own. | Day 4 error analysis. |
+
+### Product owner
+
+| # | Finding | Fix |
+|---|---|---|
+| R2-P1 | Green new-energy plates could not be read at all. | 8-character plates supported: 96.0% on 1,000 holdout images. |
+| R2-P2 | **Open:** all results come from CCPD still photos of one region. | Needs field footage and on-site calibration before going live. |
+
+### Senior engineer
+
+| # | Finding | Fix |
+|---|---|---|
+| R2-C1 | The ONNX backend, the product default, was slower than PyTorch (p95 507 ms). The latency check measured PyTorch only. | ONNX sessions no longer busy-wait: p95 118 ms on a laptop CPU. The check now measures the shipped backend. |
+| R2-C2 | An interrupted fine-tune lost all progress. | State is saved every epoch; `--resume` continues. |
+| R2-C3 | JSON files written on Windows got other line endings after a git checkout, so their SHA-256 would not match the manifest and the product would refuse to start. | Release JSON files are written with LF; model files are marked binary in `.gitattributes`. |

@@ -49,9 +49,10 @@ python -m src.eval.release latency   --weights build/release                    
 
 - CPU latency with TTA, ONNX backend: p50 96 ms, p95 118 ms. It was p95 507 ms until the ONNX sessions stopped busy-waiting (`src/onnx_backend.py`).
 - Weak spots for day 4: blur and dark / bright are below 99% on their own. 41 wrong automatic decisions in total, 13 of them on blur.
-- The models, calibration and result files are in `build/release/` (not in git). They move to `weights/` and `reports/results/holdout/` together on day 3, so the model card never shows new numbers for old models.
 
 ### Day 3: iterate or freeze
+**Done (2026-12-26):** released as `1.0.0-rc1` in `weights/`, with its manifest and the holdout results.
+
 - If the gate fails, try in this order:
   1. more LocNet epochs;
   2. a calibration target of 99.0% instead of 99.5%;

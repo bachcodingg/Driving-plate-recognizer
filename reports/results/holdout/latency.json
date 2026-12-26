@@ -1,0 +1,10 @@
+{
+  "p50_ms": 96.4,
+  "p95_ms": 117.7,
+  "mean_ms": 99.5,
+  "tta": true,
+  "images": 200,
+  "backend": "onnx",
+  "cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+  "machine": "Windows-11-10.0.26300-SP0"
+}

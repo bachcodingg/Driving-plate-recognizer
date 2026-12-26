@@ -147,7 +147,8 @@ def main() -> None:
         cal = {"threshold": round(t, 6), "target_accuracy": a.target, "calib_coverage": round(cov, 4),
                "calib_accuracy": round(acc, 4), "tta": tta, "n": len(df), "green": green,
                "split": "product_calib", "plate_accuracy": round(float(df["correct"].mean()), 4)}
-        (a.weights / "calibration.json").write_text(json.dumps(cal, indent=2) + "\n", encoding="utf-8")
+        (a.weights / "calibration.json").write_text(
+            json.dumps(cal, indent=2) + "\n", encoding="utf-8", newline="\n")   # LF: git and the manifest hash must agree
         df.to_csv(a.weights / "calib_predictions.csv", index=False, encoding="utf-8")
         print(json.dumps(cal, indent=2))
 
