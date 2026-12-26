@@ -77,6 +77,10 @@ class LocDataset(Dataset):
     def __len__(self) -> int:
         return len(self.df)
 
+    def half_size_image(self, path: str) -> np.ndarray:
+        """Training image at half size; the product fine-tune overrides this to read a disk cache."""
+        return load_image(self.root / path, reduce=2)
+
     def __getitem__(self, i: int):
         row = self.df.iloc[i]
         corners = corners_from_row(row)
@@ -87,7 +91,7 @@ class LocDataset(Dataset):
             return to_tensor(img, self.mean, self.std), torch.from_numpy(target)
 
         rng = np.random.default_rng((self.seed, self.epoch, i))
-        img = load_image(self.root / row["path"], reduce=2)
+        img = self.half_size_image(row["path"])
         corners = corners * np.float32(0.5)   # half-size decode; exact for even sizes (CCPD: 720 x 1160)
         img, corners = augment.geometric_full(img, corners, self.cfg["augment"], rng)
         target = normalize_corners(corners, img.shape[1], img.shape[0])

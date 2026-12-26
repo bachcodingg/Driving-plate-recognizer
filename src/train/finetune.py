@@ -16,6 +16,7 @@ The course's frozen val/test/ood splits are untouched; test is never opened agai
 
     python -m src.train.finetune splits                 # write data/splits/product_*.csv
     python -m src.train.finetune cache                  # crop cache for the CRNN
+    python -m src.train.finetune loccache               # half-size image cache for LocNet (optional, faster)
     python -m src.train.finetune locnet --out build/release [--epochs 6]
     python -m src.train.finetune crnn   --out build/release [--epochs 14]
 """
@@ -24,9 +25,12 @@ from __future__ import annotations
 import argparse
 import copy
 import hashlib
+import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pandas as pd
 import torch
@@ -147,6 +151,43 @@ def build_cache(split: str, workers: int = 6) -> Path:
     return out
 
 
+LOC_CACHE = DATA / "cache" / "loc"
+
+
+def loc_cache_path(path: str, folder: Path | None = None) -> Path:
+    return (folder or LOC_CACHE) / f"{hashlib.md5(path.encode('utf-8')).hexdigest()}.jpg"
+
+
+def build_loc_cache(split: str = "product_train", workers: int = 6) -> Path:
+    """Store every image of the split at half size (JPEG quality 95). Resumable: existing files are kept."""
+    LOC_CACHE.mkdir(parents=True, exist_ok=True)
+
+    def one(path: str) -> None:
+        dst = loc_cache_path(path)
+        if dst.exists():
+            return
+        img = load_image(DATA / path, reduce=2)
+        ok, buf = cv2.imencode(".jpg", cv2.cvtColor(img, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 95])
+        assert ok, path
+        tmp = dst.with_suffix(".tmp")
+        tmp.write_bytes(buf.tobytes())
+        os.replace(tmp, dst)          # an interrupted run never leaves a truncated image behind
+
+    paths = pd.read_csv(SPLITS / f"{split}.csv")["path"].tolist()
+    with ThreadPoolExecutor(workers) as pool:
+        for _ in tqdm(pool.map(one, paths), total=len(paths), desc=f"loc cache {split}", mininterval=5):
+            pass
+    return LOC_CACHE
+
+
+class CachedLocDataset(LocDataset):
+    """LocDataset that reads half-size training images from the cache when they are there."""
+
+    def half_size_image(self, path: str) -> np.ndarray:
+        cached = loc_cache_path(path)
+        return load_image(cached) if cached.exists() else super().half_size_image(path)
+
+
 def plate_ds(cfg: dict, split: str, train: bool) -> PlateDataset:
     df = pd.read_csv(SPLITS / f"{split}.csv")
     ds = PlateDataset(cfg, split, train=train, df=df, use_cache=False)
@@ -201,29 +242,44 @@ def load_init(model: nn.Module, path: Path) -> None:
     model.load_state_dict(ckpt["state_dict"])
 
 
-def finetune_locnet(cfg: dict, out: Path, epochs: int, lr: float, batch: int, workers: int) -> Path:
+def finetune_locnet(cfg: dict, out: Path, epochs: int, lr: float, batch: int, workers: int,
+                    resume: bool = False) -> Path:
     from ..models.locnet import build_locnet
 
     set_seed(cfg["seed"])
     dev = device()
     run = new_run_dir(cfg, "product-locnet")
     log = JsonlLogger(run / "log.jsonl")
-    tr = LocDataset(cfg, "product_train", train=True, df=pd.read_csv(SPLITS / "product_train.csv"))
+    tr = CachedLocDataset(cfg, "product_train", train=True, df=pd.read_csv(SPLITS / "product_train.csv"))
     va = LocDataset(cfg, "product_calib", train=False, df=pd.read_csv(SPLITS / "product_calib.csv"))
     kw = dict(batch_size=batch, num_workers=workers, pin_memory=dev.type == "cuda")
     tdl = DataLoader(tr, shuffle=True, drop_last=True, **kw)   # not persistent: set_epoch must reach the workers
-    vdl = DataLoader(va, shuffle=False, persistent_workers=workers > 0, **kw)
+    vdl = DataLoader(va, shuffle=False, **kw)   # not persistent either: idle workers hold about 0.4 GB each
     model = build_locnet(cfg)
     load_init(model, REPO_ROOT / "weights" / "locnet.pt")
     model.to(dev)
-    base = eval_loc(model, vdl, dev, cfg["eval"]["iou_threshold"])
-    print(f"start: calib {base}")
-    best, best_state = base["iou"], copy.deepcopy(model.state_dict())
+    state_path = out / "locnet_resume.pt"
+    out.mkdir(parents=True, exist_ok=True)
+    state = torch.load(state_path, map_location="cpu", weights_only=True) if resume and state_path.exists() else None
+    plan = {"epochs": epochs, "lr": lr, "batch": batch}
+    if state:
+        assert state["plan"] == plan, f"{state_path} was written with {state['plan']}, not {plan}"
+        base, best, best_state, first = state["base"], state["best"], state["best_state"], state["epoch"] + 1
+        model.load_state_dict(state["model"])
+        print(f"resuming at epoch {first}; best calib IoU so far {best:.4f}", flush=True)
+    else:
+        base = eval_loc(model, vdl, dev, cfg["eval"]["iou_threshold"])
+        print(f"start: calib {base}", flush=True)
+        best, best_state, first = base["iou"], copy.deepcopy(model.state_dict()), 0
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=epochs * len(tdl), pct_start=0.15)
     loss_fn = nn.SmoothL1Loss()
     scaler = torch.amp.GradScaler("cuda", enabled=dev.type == "cuda")
-    for epoch in range(epochs):
+    if state:
+        opt.load_state_dict(state["opt"])
+        sched.load_state_dict(state["sched"])
+        scaler.load_state_dict(state["scaler"])
+    for epoch in range(first, epochs):
         set_epoch(tdl, epoch)
         model.train()
         t0, run_loss, n = time.time(), 0.0, 0
@@ -244,9 +300,14 @@ def finetune_locnet(cfg: dict, out: Path, epochs: int, lr: float, batch: int, wo
         print(f"epoch {epoch}: train {run_loss / n:.4f} calib {val} ({time.time() - t0:.0f}s)", flush=True)
         if val["iou"] > best:
             best, best_state = val["iou"], copy.deepcopy(model.state_dict())
+        tmp = state_path.with_suffix(".tmp")
+        torch.save({"plan": plan, "epoch": epoch, "base": base, "best": best, "best_state": best_state,
+                    "model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
+                    "scaler": scaler.state_dict()}, tmp)
+        os.replace(tmp, state_path)          # after a crash or power loss: rerun with --resume
     model.load_state_dict(best_state)
-    out.mkdir(parents=True, exist_ok=True)
     save_checkpoint(out / "locnet.pt", model.cpu(), cfg, epoch=-1, val={"calib_iou": best, "start_iou": base["iou"]})
+    state_path.unlink(missing_ok=True)
     print(f"LocNet calib IoU {base['iou']:.4f} -> {best:.4f}; saved {out / 'locnet.pt'}")
     return out / "locnet.pt"
 
@@ -326,12 +387,13 @@ def finetune_crnn(cfg: dict, out: Path, epochs: int, lr: float, batch: int, work
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("step", choices=["splits", "cache", "locnet", "crnn"])
+    ap.add_argument("step", choices=["splits", "cache", "loccache", "locnet", "crnn"])
     ap.add_argument("--out", type=Path, default=REPO_ROOT / "build" / "release")
     ap.add_argument("--epochs", type=int)
     ap.add_argument("--lr", type=float)
     ap.add_argument("--batch", type=int)
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--resume", action="store_true", help="locnet: continue an interrupted run")
     ap.add_argument("--set", nargs="*", default=[])
     a = ap.parse_args()
     cfg = product_cfg(a.set)
@@ -340,8 +402,10 @@ def main() -> None:
     elif a.step == "cache":
         for split in ("product_train", "product_calib"):
             print(build_cache(split, a.workers))
+    elif a.step == "loccache":
+        print(build_loc_cache(workers=a.workers))
     elif a.step == "locnet":
-        finetune_locnet(cfg, a.out, a.epochs or 6, a.lr or 3e-4, a.batch or 32, a.workers)
+        finetune_locnet(cfg, a.out, a.epochs or 6, a.lr or 3e-4, a.batch or 32, a.workers, a.resume)
     else:
         finetune_crnn(cfg, a.out, a.epochs or 14, a.lr or 5e-4, a.batch or 128, a.workers)
 
