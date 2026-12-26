@@ -18,8 +18,11 @@ import argparse
 import json
 import platform
 import time
+from concurrent.futures import ProcessPoolExecutor
+from itertools import repeat
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pandas as pd
 from tqdm import tqdm
@@ -36,17 +39,39 @@ NAMES = {"base": "easy daylight (base)", "blur": "blur", "db": "dark / bright", 
          "rotate": "rotation", "challenge": "challenge", "weather": "rain / snow / fog", "green": "green plates"}
 
 
-def run(engine: ReadEngine, split: str, tta: bool, limit: int | None = None) -> pd.DataFrame:
+_ENGINE: ReadEngine | None = None      # one engine per worker process
+
+
+def _init_worker(weights: Path, device: str, threads: int) -> None:
+    global _ENGINE
+    if threads:
+        cv2.setNumThreads(1)      # the processes already share the cores
+    _ENGINE = ReadEngine(REPO_ROOT / "config.yaml", weights, device=device, threads=threads)
+
+
+def _read(path: str, tta: bool) -> tuple[str, float, bool]:
+    res = _ENGINE.read_frames([load_image(DATA / path)], None, tta=tta, with_model_b=False,
+                              min_confidence=1.1)   # threshold applied afterwards
+    return res.plate, res.confidence, res.best is not None and res.best.plausible
+
+
+def run(weights: Path, split: str, tta: bool, limit: int | None = None, device: str = "cpu",
+        workers: int = 1) -> pd.DataFrame:
+    """Read every image of the split. With workers > 1 the images are shared out over processes;
+    the rows stay in split order."""
     df = pd.read_csv(SPLITS / f"{split}.csv")
     if limit:
         df = df.groupby("subset").head(limit)
-    rows = []
-    for _, r in tqdm(df.iterrows(), total=len(df), desc=f"{split} tta={tta}"):
-        res = engine.read_frames([load_image(DATA / r["path"])], None, tta=tta, with_model_b=False,
-                                 min_confidence=1.1)   # threshold applied afterwards
-        rows.append({"path": r["path"], "subset": r["subset"], "gt": r["text"], "pred": res.plate,
-                     "conf": res.confidence, "valid": valid_format(res.plate),
-                     "plausible": res.best is not None and res.best.plausible})
+    bar = dict(total=len(df), desc=f"{split} tta={tta}", mininterval=5)
+    if workers > 1:
+        with ProcessPoolExecutor(workers, initializer=_init_worker, initargs=(weights, device, 2)) as pool:
+            reads = list(tqdm(pool.map(_read, df["path"], repeat(tta), chunksize=8), **bar))
+    else:
+        _init_worker(weights, device, 0)
+        reads = [_read(p, tta) for p in tqdm(df["path"], **bar)]
+    rows = [{"path": r["path"], "subset": r["subset"], "gt": r["text"], "pred": plate, "conf": conf,
+             "valid": valid_format(plate), "plausible": plausible}
+            for (_, r), (plate, conf, plausible) in zip(df.iterrows(), reads, strict=True)]
     out = pd.DataFrame(rows)
     out["correct"] = out["pred"] == out["gt"]
     # a read the gate could auto-decide: valid plate format and a plausible plate region
@@ -107,6 +132,8 @@ def main() -> None:
     ap.add_argument("--baseline", type=Path, help="weights of the previous release, for comparison")
     ap.add_argument("--target", type=float, default=0.995)
     ap.add_argument("--device", default="cpu")
+    ap.add_argument("--workers", type=int, default=1, help="reader processes; on a 16 GB laptop with a GPU use 3 (about 2 GB of memory each)")
+    ap.add_argument("--backend", choices=["onnx", "torch"], default="onnx", help="latency: onnx is what the product runs")
     ap.add_argument("--no-tta", action="store_true")
     ap.add_argument("--limit", type=int, help="images per subset (quick runs)")
     a = ap.parse_args()
@@ -114,22 +141,21 @@ def main() -> None:
     cfg_path = REPO_ROOT / "config.yaml"
 
     if a.step == "calibrate":
-        eng = ReadEngine(cfg_path, a.weights, device=a.device)
-        df = run(eng, "product_calib", tta, a.limit)
+        df = run(a.weights, "product_calib", tta, a.limit, a.device, a.workers)
         t, cov, acc = pick_threshold(df, a.target)
         green = bool((df["subset"] == "green").any() and df.loc[df["subset"] == "green", "correct"].mean() > 0.5)
         cal = {"threshold": round(t, 6), "target_accuracy": a.target, "calib_coverage": round(cov, 4),
                "calib_accuracy": round(acc, 4), "tta": tta, "n": len(df), "green": green,
                "split": "product_calib", "plate_accuracy": round(float(df["correct"].mean()), 4)}
-        (a.weights / "calibration.json").write_text(json.dumps(cal, indent=2) + "\n", encoding="utf-8")
+        (a.weights / "calibration.json").write_text(
+            json.dumps(cal, indent=2) + "\n", encoding="utf-8", newline="\n")   # LF: git and the manifest hash must agree
         df.to_csv(a.weights / "calib_predictions.csv", index=False, encoding="utf-8")
         print(json.dumps(cal, indent=2))
 
     elif a.step == "holdout":
         cal = json.loads((a.weights / "calibration.json").read_text(encoding="utf-8"))
         OUT.mkdir(parents=True, exist_ok=True)
-        eng = ReadEngine(cfg_path, a.weights, device=a.device)
-        df = run(eng, "product_holdout", cal.get("tta", tta), a.limit)
+        df = run(a.weights, "product_holdout", cal.get("tta", tta), a.limit, a.device, a.workers)
         df.to_csv(OUT / "predictions.csv", index=False, encoding="utf-8")
         table = summarize(df, cal["threshold"])
         table.to_csv(OUT / "rejection.csv", index=False, encoding="utf-8")
@@ -141,7 +167,7 @@ def main() -> None:
                             f"used for training, model selection or calibration.")}
         if a.baseline:
             bl = ReadEngine(cfg_path, a.baseline, device=a.device)
-            bdf = run(bl, "product_holdout", False, a.limit)
+            bdf = run(a.baseline, "product_holdout", False, a.limit, a.device, a.workers)
             bdf.to_csv(OUT / "baseline_predictions.csv", index=False, encoding="utf-8")
             bt, bcov, bacc = pick_threshold(bdf, cal["target_accuracy"])   # baseline's best case (oracle)
             base_thr = bl.default_threshold() or 0.0
@@ -158,7 +184,7 @@ def main() -> None:
             print("baseline:", json.dumps(summary["baseline"], indent=2, ensure_ascii=False))
 
     else:
-        eng = ReadEngine(cfg_path, a.weights, device="cpu")
+        eng = ReadEngine(cfg_path, a.weights, device="cpu", backend=a.backend)
         df = pd.read_csv(SPLITS / "product_holdout.csv").sample(n=200, random_state=0)
         imgs = [load_image(DATA / p) for p in df["path"]]
         cal = json.loads((a.weights / "calibration.json").read_text(encoding="utf-8")) \
@@ -172,7 +198,7 @@ def main() -> None:
             eng.read_frames([im], None, tta=use_tta, with_model_b=False)
             ms.append((time.perf_counter() - t0) * 1000)
         out = {"p50_ms": round(float(np.percentile(ms, 50)), 1), "p95_ms": round(float(np.percentile(ms, 95)), 1),
-               "mean_ms": round(float(np.mean(ms)), 1), "tta": use_tta, "images": len(ms),
+               "mean_ms": round(float(np.mean(ms)), 1), "tta": use_tta, "images": len(ms), "backend": a.backend,
                "cpu": platform.processor(), "machine": platform.platform()}
         OUT.mkdir(parents=True, exist_ok=True)
         (OUT / "latency.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")

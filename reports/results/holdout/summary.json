@@ -1,0 +1,108 @@
+{
+  "threshold": 0.947797,
+  "target_accuracy": 0.995,
+  "tta": true,
+  "table": [
+    {
+      "condition": "all conditions",
+      "images": 7600,
+      "plate accuracy (every read)": 0.9439,
+      "decided automatically": 0.8596,
+      "accuracy when decided automatically": 0.9937,
+      "95% CI": "0.991 to 0.995",
+      "wrong automatic decisions": 41
+    },
+    {
+      "condition": "easy daylight (base)",
+      "images": 600,
+      "plate accuracy (every read)": 0.9983,
+      "decided automatically": 0.9967,
+      "accuracy when decided automatically": 1.0,
+      "95% CI": "0.994 to 1.000",
+      "wrong automatic decisions": 0
+    },
+    {
+      "condition": "blur",
+      "images": 1000,
+      "plate accuracy (every read)": 0.913,
+      "decided automatically": 0.738,
+      "accuracy when decided automatically": 0.9824,
+      "95% CI": "0.970 to 0.990",
+      "wrong automatic decisions": 13
+    },
+    {
+      "condition": "dark / bright",
+      "images": 1000,
+      "plate accuracy (every read)": 0.889,
+      "decided automatically": 0.735,
+      "accuracy when decided automatically": 0.9891,
+      "95% CI": "0.979 to 0.994",
+      "wrong automatic decisions": 8
+    },
+    {
+      "condition": "far / near",
+      "images": 1000,
+      "plate accuracy (every read)": 0.93,
+      "decided automatically": 0.813,
+      "accuracy when decided automatically": 0.9975,
+      "95% CI": "0.991 to 0.999",
+      "wrong automatic decisions": 2
+    },
+    {
+      "condition": "rotation",
+      "images": 1000,
+      "plate accuracy (every read)": 0.972,
+      "decided automatically": 0.931,
+      "accuracy when decided automatically": 0.9946,
+      "95% CI": "0.987 to 0.998",
+      "wrong automatic decisions": 5
+    },
+    {
+      "condition": "challenge",
+      "images": 1000,
+      "plate accuracy (every read)": 0.921,
+      "decided automatically": 0.798,
+      "accuracy when decided automatically": 0.995,
+      "95% CI": "0.987 to 0.998",
+      "wrong automatic decisions": 4
+    },
+    {
+      "condition": "rain / snow / fog",
+      "images": 1000,
+      "plate accuracy (every read)": 0.99,
+      "decided automatically": 0.982,
+      "accuracy when decided automatically": 0.998,
+      "95% CI": "0.993 to 0.999",
+      "wrong automatic decisions": 2
+    },
+    {
+      "condition": "green plates",
+      "images": 1000,
+      "plate accuracy (every read)": 0.96,
+      "decided automatically": 0.938,
+      "accuracy when decided automatically": 0.9925,
+      "95% CI": "0.985 to 0.996",
+      "wrong automatic decisions": 7
+    }
+  ],
+  "note": "Product path: LocNet, warp, CRNN with test-time augmentation, plate format check. Threshold 0.948 chosen on product_calib for 99.5% accuracy of automatic decisions; this holdout was never used for training, model selection or calibration.",
+  "baseline": {
+    "plate_accuracy": 0.6614,
+    "per_condition": {
+      "base": 1.0,
+      "blur": 0.629,
+      "challenge": 0.686,
+      "db": 0.579,
+      "fn": 0.675,
+      "green": 0.0,
+      "rotate": 0.882,
+      "weather": 0.976
+    },
+    "at_frozen_threshold": {
+      "threshold": 0.05711258789122156,
+      "coverage": 0.828,
+      "accuracy": 0.7972
+    },
+    "oracle_coverage_at_target": 0.4353
+  }
+}

@@ -31,6 +31,9 @@ class OnnxNets:
         so = ort.SessionOptions()
         if threads:
             so.intra_op_num_threads = threads
+        # The two sessions run in turn. Idle threads that busy-wait would take the cores from the other
+        # session: on a 14-core laptop that made one read three times slower.
+        so.add_session_config_entry("session.intra_op.allow_spinning", "0")
         so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         prov = ["CPUExecutionProvider"]
         self.locnet = ort.InferenceSession(str(weights_dir / "locnet.onnx"), so, providers=prov) \

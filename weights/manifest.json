@@ -1,0 +1,142 @@
+{
+  "version": "1.0.0-rc1",
+  "files": {
+    "locnet.pt": {
+      "sha256": "4fa4e1ed0444d615b966058705a4c9f9659889ce2884f330d8e429f13455c98c",
+      "bytes": 8505698
+    },
+    "crnn.pt": {
+      "sha256": "f8d605f8260ac36f241e0c341a1051598b3f386898d4d78d1d1253acb6e7e8c2",
+      "bytes": 7097486
+    },
+    "locnet.onnx": {
+      "sha256": "c4d251d38f744b35fb83fedb4b5d35280f8b34f981b7d6e7539e77e0e0a7b12a",
+      "bytes": 8471876
+    },
+    "crnn.onnx": {
+      "sha256": "1b86fa7470fbd89584c406dd0e0bd81bf71dc75aa7a8a6478f49829a6fc28ec6",
+      "bytes": 7083074
+    },
+    "hog_svm.joblib": {
+      "sha256": "e842e79cfae4232d40e27eb92645c3edd02c11a8ecac23be3837463f7ff06a3e",
+      "bytes": 28849621
+    },
+    "thresholds.json": {
+      "sha256": "afd2c64a52353b1ce64c40c0dab00d887c2e7c0cf337718be2e219cb71d6aed7",
+      "bytes": 389
+    },
+    "calibration.json": {
+      "sha256": "ae5648a8968800a3a74cf3fc370e1c3917c2e2b15acc2191ab8255ad2030dcf3",
+      "bytes": 213
+    }
+  },
+  "metrics": {
+    "threshold": 0.947797,
+    "target_accuracy": 0.995,
+    "tta": true,
+    "table": [
+      {
+        "condition": "all conditions",
+        "images": 7600,
+        "plate accuracy (every read)": 0.9439,
+        "decided automatically": 0.8596,
+        "accuracy when decided automatically": 0.9937,
+        "95% CI": "0.991 to 0.995",
+        "wrong automatic decisions": 41
+      },
+      {
+        "condition": "easy daylight (base)",
+        "images": 600,
+        "plate accuracy (every read)": 0.9983,
+        "decided automatically": 0.9967,
+        "accuracy when decided automatically": 1.0,
+        "95% CI": "0.994 to 1.000",
+        "wrong automatic decisions": 0
+      },
+      {
+        "condition": "blur",
+        "images": 1000,
+        "plate accuracy (every read)": 0.913,
+        "decided automatically": 0.738,
+        "accuracy when decided automatically": 0.9824,
+        "95% CI": "0.970 to 0.990",
+        "wrong automatic decisions": 13
+      },
+      {
+        "condition": "dark / bright",
+        "images": 1000,
+        "plate accuracy (every read)": 0.889,
+        "decided automatically": 0.735,
+        "accuracy when decided automatically": 0.9891,
+        "95% CI": "0.979 to 0.994",
+        "wrong automatic decisions": 8
+      },
+      {
+        "condition": "far / near",
+        "images": 1000,
+        "plate accuracy (every read)": 0.93,
+        "decided automatically": 0.813,
+        "accuracy when decided automatically": 0.9975,
+        "95% CI": "0.991 to 0.999",
+        "wrong automatic decisions": 2
+      },
+      {
+        "condition": "rotation",
+        "images": 1000,
+        "plate accuracy (every read)": 0.972,
+        "decided automatically": 0.931,
+        "accuracy when decided automatically": 0.9946,
+        "95% CI": "0.987 to 0.998",
+        "wrong automatic decisions": 5
+      },
+      {
+        "condition": "challenge",
+        "images": 1000,
+        "plate accuracy (every read)": 0.921,
+        "decided automatically": 0.798,
+        "accuracy when decided automatically": 0.995,
+        "95% CI": "0.987 to 0.998",
+        "wrong automatic decisions": 4
+      },
+      {
+        "condition": "rain / snow / fog",
+        "images": 1000,
+        "plate accuracy (every read)": 0.99,
+        "decided automatically": 0.982,
+        "accuracy when decided automatically": 0.998,
+        "95% CI": "0.993 to 0.999",
+        "wrong automatic decisions": 2
+      },
+      {
+        "condition": "green plates",
+        "images": 1000,
+        "plate accuracy (every read)": 0.96,
+        "decided automatically": 0.938,
+        "accuracy when decided automatically": 0.9925,
+        "95% CI": "0.985 to 0.996",
+        "wrong automatic decisions": 7
+      }
+    ],
+    "note": "Product path: LocNet, warp, CRNN with test-time augmentation, plate format check. Threshold 0.948 chosen on product_calib for 99.5% accuracy of automatic decisions; this holdout was never used for training, model selection or calibration.",
+    "baseline": {
+      "plate_accuracy": 0.6614,
+      "per_condition": {
+        "base": 1.0,
+        "blur": 0.629,
+        "challenge": 0.686,
+        "db": 0.579,
+        "fn": 0.675,
+        "green": 0.0,
+        "rotate": 0.882,
+        "weather": 0.976
+      },
+      "at_frozen_threshold": {
+        "threshold": 0.05711258789122156,
+        "coverage": 0.828,
+        "accuracy": 0.7972
+      },
+      "oracle_coverage_at_target": 0.4353
+    }
+  },
+  "notes": "Fine-tuned on hard CCPD conditions and green plates; threshold calibrated on product_calib."
+}

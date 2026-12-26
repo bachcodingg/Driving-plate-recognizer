@@ -20,7 +20,7 @@ The LocNet fine-tune was the slow step: about 15 minutes or more per epoch on th
 ### Day 1: LocNet fine-tune
 - **Done (2026-12-26):** half-size image cache (`python -m src.train.finetune loccache`, 38,475 images, 2.4 GB in `data/cache/loc/`, built in about 2.5 minutes).
 - **Done (2026-12-26):** the run saves its state after every epoch. After a crash or power loss, repeat the same command with `--resume`.
-- **Started (2026-12-26), result pending:** `python -m src.train.finetune locnet --epochs 6 --workers 5`. On the laptop GPU (RTX 3050, 4 GB) an epoch takes about 8 minutes. Keep the laptop plugged in.
+- **Finished (2026-12-26):** 6 epochs, calibration IoU 0.783 → 0.865; IoU above 0.7 on 79.7% → 95.2% of images. The image cache was deleted afterwards to save disk space; rebuild it with `loccache` before training again.
 - **Fallback:** the Kaggle T4 pipeline that already exists (`scripts/kaggle/build_kernel.py`). It needs your go-ahead to push code.
 - **Exit:** `build/release/locnet.pt` with calibration IoU above the start value of 0.783.
 
@@ -33,7 +33,26 @@ python -m src.eval.release latency   --weights build/release                    
 ```
 - **Release gate:** every condition in the holdout must beat the baseline. Easy-case (base) accuracy may drop at most 1 point. Automatic decisions must be at least 99% accurate, and the 95% Wilson interval must be reported. CPU p95 must be under 300 ms with TTA (the product target is under 800 ms per car).
 
+**Result (2026-12-26): the release gate passed.** Holdout, 7,600 images, threshold 0.948:
+
+| Condition | Old models | New models | Decided automatically | Accuracy of automatic decisions (95% CI) |
+|---|---|---|---|---|
+| All | 66.1% | **94.4%** | 86.0% | 99.4% (99.1 to 99.5) |
+| Easy daylight | 100% | 99.8% | 99.7% | 100% (99.4 to 100) |
+| Blur | 62.9% | 91.3% | 73.8% | 98.2% (97.0 to 99.0) |
+| Dark / bright | 57.9% | 88.9% | 73.5% | 98.9% (97.9 to 99.4) |
+| Far / near | 67.5% | 93.0% | 81.3% | 99.8% (99.1 to 99.9) |
+| Rotation | 88.2% | 97.2% | 93.1% | 99.5% (98.7 to 99.8) |
+| Challenge | 68.6% | 92.1% | 79.8% | 99.5% (98.7 to 99.8) |
+| Rain / snow / fog | 97.6% | 99.0% | 98.2% | 99.8% (99.3 to 99.9) |
+| Green plates | 0% | 96.0% | 93.8% | 99.3% (98.5 to 99.6) |
+
+- CPU latency with TTA, ONNX backend: p50 96 ms, p95 118 ms. It was p95 507 ms until the ONNX sessions stopped busy-waiting (`src/onnx_backend.py`).
+- Weak spots for day 4: blur and dark / bright are below 99% on their own. 41 wrong automatic decisions in total, 13 of them on blur.
+
 ### Day 3: iterate or freeze
+**Done (2026-12-26):** released as `1.0.0-rc1` in `weights/`, with its manifest and the holdout results.
+
 - If the gate fails, try in this order:
   1. more LocNet epochs;
   2. a calibration target of 99.0% instead of 99.5%;

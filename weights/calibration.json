@@ -1,0 +1,11 @@
+{
+  "threshold": 0.947797,
+  "target_accuracy": 0.995,
+  "calib_coverage": 0.8554,
+  "calib_accuracy": 0.9952,
+  "tta": true,
+  "n": 3900,
+  "green": true,
+  "split": "product_calib",
+  "plate_accuracy": 0.9487
+}
