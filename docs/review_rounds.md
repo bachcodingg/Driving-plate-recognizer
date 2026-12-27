@@ -4,7 +4,7 @@ Each round reviews the plan (`docs/product_plan.md`) and the code from three ang
 
 - **Judge:** are the claims backed by evidence, and would I sign off on selling this?
 - **Product owner:** can a customer buy, install, use and trust it?
-- **Senior engineer:** is the code safe, maintainable and operable in the field?
+- **Senior engineer:** is the code safe, 
 
 Findings are numbered by round: R1-J1 is round 1, judge, item 1. The **Fix** column says what changed, and where.
 
