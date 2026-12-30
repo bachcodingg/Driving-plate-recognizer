@@ -68,6 +68,25 @@ python -m src.eval.release latency   --weights build/release                    
 - Inspect the 50 worst wrong automatic decisions. A wrong automatic decision is the costly error.
 - Make one targeted fix if it is cheap, for example a second localization pass on a zoomed crop, or more weight for the worst condition. Re-run the gate.
 
+**Done (2026-12-30):** released as `1.0.0-rc2` in `weights/`, with its manifest and holdout results. The analysis (`python -m src.eval.error_analysis`) ran on `product_calib`, not on holdout failures, so the holdout chose nothing.
+
+- **Causes** of the 200 wrong calibration reads: 108 were localization alone (fixed by perfect corners), 83 recognition alone, 9 both.
+- **Wrong automatic decisions** (16 on calibration): 14 stay wrong with perfect corners. By eye, 5 of the 16 are label errors in CCPD, where the plate shows what the model read. Most of the others are nearly black, overexposed or badly blurred. The labels were not changed, and only wrong reads were inspected.
+- **Fix:** a second LocNet pass on a window three plate widths wide (`loc_zoom` in `calibration.json`). It needs no training. The threshold was recalibrated to 0.960.
+- **Gate re-run, the second use of this holdout:**
+
+| 7,600 holdout images | rc1 | rc2 |
+|---|---|---|
+| Plate accuracy | 94.4% | **95.1%** (107 reads fixed, 56 broken, p < 0.001) |
+| Decided automatically | 86.0% | 85.6% |
+| Accuracy of automatic decisions (95% CI) | 99.4% (99.1 to 99.5) | 99.5% (99.3 to 99.6) |
+| Wrong automatic decisions | 41 | 35 |
+| Blur: decided / accuracy | 73.8% / 98.2% | 72.4% / 98.5% |
+| Dark / bright: decided / accuracy | 73.5% / 98.9% | 71.7% / 99.2% |
+| CPU p95 latency | 118 ms | 164 ms |
+
+- No condition lost plate accuracy; easy daylight and rain / snow / fog are unchanged. Blur is still below 99%. Reading several frames per car is the next lever, and it needs field footage.
+
 ### Day 5: buffer, plus your tasks
 - Use it as catch-up for days 1 to 4.
 - **Your tasks** (see the list at the end): customer interviews, legal questions, market decision.

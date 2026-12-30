@@ -15,7 +15,7 @@ import torch
 
 from . import manifest
 from .data.dataset import to_tensor
-from .data.warp import denormalize_corners, warp_plate
+from .data.warp import bbox_from_corners, denormalize_corners, warp_plate
 from .models.crnn import CRNN, MultiHeadRecognizer
 from .models.decode import Decoded, decode_batch
 from .models.hog_svm import HOGSVMRecognizer
@@ -103,6 +103,21 @@ class PlateReader:
             return denormalize_corners(pred, w0, h0)
         pred = self.locnet(to_tensor(x, self.mean, self.std)[None].to(self.device))[0].cpu().numpy()
         return denormalize_corners(pred, w0, h0)
+
+    def refine_corners(self, image: np.ndarray, corners: np.ndarray, zoom: float) -> np.ndarray:
+        """Second LocNet pass on a window around the first answer, in which the plate takes 1/zoom of the width.
+
+        LocNet sees the whole photo at low resolution, so far plates cover few pixels. The window keeps
+        the photo's aspect ratio, because LocNet was trained on whole photos.
+        """
+        h, w = image.shape[:2]
+        x1, y1, x2, y2 = bbox_from_corners(corners)
+        ww = min(max(x2 - x1, 16.0) * zoom, w)
+        wh = min(ww * h / w, h)
+        left = int(np.clip((x1 + x2) / 2 - ww / 2, 0, w - ww))
+        top = int(np.clip((y1 + y2) / 2 - wh / 2, 0, h - wh))
+        window = image[top:top + max(int(wh), 1), left:left + int(ww)]
+        return self.localize_locnet(window) + np.array([left, top], dtype=np.float32)
 
     def localize(self, image: np.ndarray, method: str = "locnet") -> tuple[np.ndarray | None, float]:
         t0 = time.perf_counter()

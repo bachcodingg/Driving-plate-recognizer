@@ -311,3 +311,26 @@ def test_onnx_backend_matches_torch(tmp_path):
     o = o_eng.read_frames([img], tta=True, with_model_b=False)
     assert o.plate == t.plate and abs(o.confidence - t.confidence) < 1e-3
     assert np.abs(o.best.corners - t.best.corners).max() < 0.5
+
+
+def test_refine_corners_stays_in_window_and_maps_back():
+    """The zoomed pass must return photo coordinates, also when the plate touches the border."""
+    from src.pipeline import PlateReader
+
+    reader = PlateReader.__new__(PlateReader)
+    seen = []
+
+    def fake_locnet(window):
+        h, w = window.shape[:2]
+        seen.append((h, w))
+        return np.array([[0, 0], [w, 0], [w, h], [0, h]], dtype=np.float32)
+
+    reader.localize_locnet = fake_locnet
+    image = np.zeros((1160, 720, 3), np.uint8)
+    for x, y in [(300, 500), (-20, -10), (700, 1150)]:
+        quad = np.array([[x, y], [x + 100, y], [x + 100, y + 30], [x, y + 30]], dtype=np.float32)
+        out = reader.refine_corners(image, quad, 3.0)
+        assert out.min() >= 0 and out[:, 0].max() <= 720 and out[:, 1].max() <= 1160
+    assert seen[0][1] == 300 and abs(seen[0][0] / seen[0][1] - 1160 / 720) < 0.01
+    out = reader.refine_corners(image, np.array([[300, 500], [400, 500], [400, 530], [300, 530]], np.float32), 3.0)
+    assert np.allclose(out.mean(axis=0), [350, 515], atol=1.0)
