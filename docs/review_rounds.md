@@ -46,9 +46,9 @@ Findings are numbered by round: R1-J1 is round 1, judge, item 1. The **Fix** col
 
 ---
 
-## Round 2: accuracy (release 1.0.0-rc1)
+## Round 2: accuracy (releases 1.0.0-rc1 and rc2)
 
-Numbers come from `reports/results/holdout/` (7,600 images never used for training, model selection or calibration).
+Numbers come from `reports/results/holdout/` (7,600 images never used for training, model selection or calibration). The table below gives rc1 numbers unless it says rc2; the results folder now holds rc2, and the rc1 files are in commit `094ed8d`.
 
 ### Judge
 
@@ -56,7 +56,7 @@ Numbers come from `reports/results/holdout/` (7,600 images never used for traini
 |---|---|---|
 | R2-J1 | Hard-image accuracy was not sellable (R1-J1, R1-J2). | Both networks fine-tuned on hard images and green plates outside every frozen split. Holdout plate accuracy 66.1% → 94.4%. Easy daylight went from 100% to 99.8% (1 of 600 images wrong). |
 | R2-J2 | The old accept threshold let wrong reads through: 79.7% accuracy on accepted holdout reads. | Threshold recalibrated on `product_calib`. The gate decides 86.0% of images automatically, 99.4% of them correctly (95% CI 99.1 to 99.5). |
-| R2-J3 | **Open:** 41 automatic decisions were wrong. Blur (98.2%) and dark / bright (98.9%) are below 99% on their own. | Day 4 error analysis. |
+| R2-J3 | **Partly open:** 41 automatic decisions were wrong. Blur (98.2%) and dark / bright (98.9%) are below 99% on their own. | Day 4 error analysis led to release 1.0.0-rc2 (second, zoomed localization pass): 35 wrong, blur 98.5%, dark / bright 99.2%. Blur remains open. |
 
 ### Product owner
 

@@ -133,6 +133,8 @@ class ReadEngine:
         self.weights_dir = Path(weights_dir)
         cal = self.weights_dir / "calibration.json"
         self.calibration = json.loads(cal.read_text(encoding="utf-8")) if cal.exists() else {}
+        # second, zoomed localization pass: part of the release, because the threshold was calibrated with it
+        self.loc_zoom: float | None = self.calibration.get("loc_zoom")
         m = self.reader.manifest or {}
         self.version = m.get("version", "unversioned")
 
@@ -148,7 +150,12 @@ class ReadEngine:
     def read_frame(self, image: np.ndarray, localizer: str = "locnet", decoding: str = "beam",
                    tta: bool = False, with_model_b: bool = True) -> FrameRead:
         r = self.reader
-        corners, loc_ms = r.localize(image, localizer if (localizer != "locnet" or r.locnet is not None) else "hsv")
+        method = localizer if (localizer != "locnet" or r.locnet is not None) else "hsv"
+        corners, loc_ms = r.localize(image, method)
+        if self.loc_zoom and method == "locnet":
+            t0 = time.perf_counter()
+            corners = r.refine_corners(image, corners, self.loc_zoom)
+            loc_ms += (time.perf_counter() - t0) * 1000
         if corners is None:
             return FrameRead("", 0.0, [], False, False, "no plate found", None, None, loc_ms, 0.0)
         ok, why = plausible_quad(corners, image.shape)

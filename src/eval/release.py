@@ -1,6 +1,6 @@
 """Release evaluation: calibrate the accept threshold, then measure the release on the holdout.
 
-    python -m src.eval.release calibrate --weights build/release [--target 0.995] [--device cuda]
+    python -m src.eval.release calibrate --weights build/release [--target 0.995] [--loc-zoom 3] [--device cuda]
     python -m src.eval.release holdout   --weights build/release --baseline weights [--device cuda]
     python -m src.eval.release latency   --weights build/release
 
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -42,11 +43,12 @@ NAMES = {"base": "easy daylight (base)", "blur": "blur", "db": "dark / bright", 
 _ENGINE: ReadEngine | None = None      # one engine per worker process
 
 
-def _init_worker(weights: Path, device: str, threads: int) -> None:
+def _init_worker(weights: Path, device: str, threads: int, backend: str = "torch", loc_zoom: float | None = None) -> None:
     global _ENGINE
     if threads:
         cv2.setNumThreads(1)      # the processes already share the cores
-    _ENGINE = ReadEngine(REPO_ROOT / "config.yaml", weights, device=device, threads=threads)
+    _ENGINE = ReadEngine(REPO_ROOT / "config.yaml", weights, device=device, threads=threads, backend=backend)
+    _ENGINE.loc_zoom = loc_zoom
 
 
 def _read(path: str, tta: bool) -> tuple[str, float, bool]:
@@ -56,7 +58,7 @@ def _read(path: str, tta: bool) -> tuple[str, float, bool]:
 
 
 def run(weights: Path, split: str, tta: bool, limit: int | None = None, device: str = "cpu",
-        workers: int = 1) -> pd.DataFrame:
+        workers: int = 1, backend: str = "torch", loc_zoom: float | None = None) -> pd.DataFrame:
     """Read every image of the split. With workers > 1 the images are shared out over processes;
     the rows stay in split order."""
     df = pd.read_csv(SPLITS / f"{split}.csv")
@@ -64,10 +66,12 @@ def run(weights: Path, split: str, tta: bool, limit: int | None = None, device: 
         df = df.groupby("subset").head(limit)
     bar = dict(total=len(df), desc=f"{split} tta={tta}", mininterval=5)
     if workers > 1:
-        with ProcessPoolExecutor(workers, initializer=_init_worker, initargs=(weights, device, 2)) as pool:
+        threads = max(2, (os.cpu_count() or 4) // workers - 1)      # leave a few cores for the rest of the machine
+        with ProcessPoolExecutor(workers, initializer=_init_worker,
+                                 initargs=(weights, device, threads, backend, loc_zoom)) as pool:
             reads = list(tqdm(pool.map(_read, df["path"], repeat(tta), chunksize=8), **bar))
     else:
-        _init_worker(weights, device, 0)
+        _init_worker(weights, device, 0, backend, loc_zoom)
         reads = [_read(p, tta) for p in tqdm(df["path"], **bar)]
     rows = [{"path": r["path"], "subset": r["subset"], "gt": r["text"], "pred": plate, "conf": conf,
              "valid": valid_format(plate), "plausible": plausible}
@@ -133,20 +137,33 @@ def main() -> None:
     ap.add_argument("--target", type=float, default=0.995)
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--workers", type=int, default=1, help="reader processes; on a 16 GB laptop with a GPU use 3 (about 2 GB of memory each)")
-    ap.add_argument("--backend", choices=["onnx", "torch"], default="onnx", help="latency: onnx is what the product runs")
+    ap.add_argument("--backend", choices=["onnx", "torch"], default="onnx", help="onnx is what the product runs; use torch with --device cuda")
+    ap.add_argument("--loc-zoom", type=float, help="calibrate: second LocNet pass at this zoom, stored with the release")
+    ap.add_argument("--reads", type=Path, help="calibrate: saved reads of product_calib made with these weights and settings")
+    ap.add_argument("--baseline-reads", type=Path,
+                    help="holdout: saved predictions.csv of the --baseline release, instead of reading the images again")
     ap.add_argument("--no-tta", action="store_true")
     ap.add_argument("--limit", type=int, help="images per subset (quick runs)")
     a = ap.parse_args()
+    if a.device != "cpu":
+        a.backend = "torch"        # the ONNX sessions run on the CPU
     tta = not a.no_tta
     cfg_path = REPO_ROOT / "config.yaml"
 
     if a.step == "calibrate":
-        df = run(a.weights, "product_calib", tta, a.limit, a.device, a.workers)
+        if a.reads:
+            df = pd.read_csv(a.reads, keep_default_na=False)
+            if df["path"].tolist() != pd.read_csv(SPLITS / "product_calib.csv")["path"].tolist():
+                raise SystemExit("--reads does not cover product_calib in order")
+        else:
+            df = run(a.weights, "product_calib", tta, a.limit, a.device, a.workers, a.backend, a.loc_zoom)
         t, cov, acc = pick_threshold(df, a.target)
         green = bool((df["subset"] == "green").any() and df.loc[df["subset"] == "green", "correct"].mean() > 0.5)
         cal = {"threshold": round(t, 6), "target_accuracy": a.target, "calib_coverage": round(cov, 4),
                "calib_accuracy": round(acc, 4), "tta": tta, "n": len(df), "green": green,
                "split": "product_calib", "plate_accuracy": round(float(df["correct"].mean()), 4)}
+        if a.loc_zoom:
+            cal["loc_zoom"] = a.loc_zoom
         (a.weights / "calibration.json").write_text(
             json.dumps(cal, indent=2) + "\n", encoding="utf-8", newline="\n")   # LF: git and the manifest hash must agree
         df.to_csv(a.weights / "calib_predictions.csv", index=False, encoding="utf-8")
@@ -155,7 +172,8 @@ def main() -> None:
     elif a.step == "holdout":
         cal = json.loads((a.weights / "calibration.json").read_text(encoding="utf-8"))
         OUT.mkdir(parents=True, exist_ok=True)
-        df = run(a.weights, "product_holdout", cal.get("tta", tta), a.limit, a.device, a.workers)
+        df = run(a.weights, "product_holdout", cal.get("tta", tta), a.limit, a.device, a.workers,
+                 a.backend, cal.get("loc_zoom"))
         df.to_csv(OUT / "predictions.csv", index=False, encoding="utf-8")
         table = summarize(df, cal["threshold"])
         table.to_csv(OUT / "rejection.csv", index=False, encoding="utf-8")
@@ -167,7 +185,13 @@ def main() -> None:
                             f"used for training, model selection or calibration.")}
         if a.baseline:
             bl = ReadEngine(cfg_path, a.baseline, device=a.device)
-            bdf = run(a.baseline, "product_holdout", False, a.limit, a.device, a.workers)
+            if a.baseline_reads:
+                bdf = pd.read_csv(a.baseline_reads, keep_default_na=False)
+                if bdf["path"].tolist() != df["path"].tolist():
+                    raise SystemExit("--baseline-reads does not cover the same images in the same order")
+            else:
+                bdf = run(a.baseline, "product_holdout", bl.calibration.get("tta", False), a.limit, a.device,
+                          a.workers, a.backend, bl.loc_zoom)
             bdf.to_csv(OUT / "baseline_predictions.csv", index=False, encoding="utf-8")
             bt, bcov, bacc = pick_threshold(bdf, cal["target_accuracy"])   # baseline's best case (oracle)
             base_thr = bl.default_threshold() or 0.0

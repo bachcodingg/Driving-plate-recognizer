@@ -87,7 +87,7 @@ A release is a folder containing:
 ```bash
 python -m src.train.finetune crnn --out build/release           # (and locnet) on new data
 python -m src.onnx_backend export --weights build/release
-python -m src.eval.release calibrate --weights build/release
+python -m src.eval.release calibrate --weights build/release --loc-zoom 3   # second, zoomed localization pass
 python -m src.eval.release holdout   --weights build/release --baseline weights
 python scripts/make_manifest.py --weights build/release --version X.Y.Z --metrics reports/results/holdout/summary.json
 ```

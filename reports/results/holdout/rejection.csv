@@ -1,10 +1,10 @@
 condition,images,plate accuracy (every read),decided automatically,accuracy when decided automatically,95% CI,wrong automatic decisions
-all conditions,7600,0.9439,0.8596,0.9937,0.991 to 0.995,41
+all conditions,7600,0.9507,0.8563,0.9946,0.993 to 0.996,35
 easy daylight (base),600,0.9983,0.9967,1.0,0.994 to 1.000,0
-blur,1000,0.913,0.738,0.9824,0.970 to 0.990,13
-dark / bright,1000,0.889,0.735,0.9891,0.979 to 0.994,8
-far / near,1000,0.93,0.813,0.9975,0.991 to 0.999,2
-rotation,1000,0.972,0.931,0.9946,0.987 to 0.998,5
-challenge,1000,0.921,0.798,0.995,0.987 to 0.998,4
-rain / snow / fog,1000,0.99,0.982,0.998,0.993 to 0.999,2
-green plates,1000,0.96,0.938,0.9925,0.985 to 0.996,7
+blur,1000,0.914,0.724,0.9848,0.973 to 0.991,11
+dark / bright,1000,0.894,0.717,0.9916,0.982 to 0.996,6
+far / near,1000,0.948,0.837,0.9976,0.991 to 0.999,2
+rotation,1000,0.976,0.915,0.9967,0.990 to 0.999,3
+challenge,1000,0.938,0.796,0.995,0.987 to 0.998,4
+rain / snow / fog,1000,0.99,0.98,0.998,0.993 to 0.999,2
+green plates,1000,0.966,0.941,0.9926,0.985 to 0.996,7
