@@ -1,4 +1,4 @@
-<img width="452" height="602" alt="image" src="https://github.com/user-attachments/assets/104d64c4-c74a-4948-a2f7-feffcf8dc1ad" /># AI usage log
+# AI usage log
 
 Log AI tool use as it happens. The report's AI declaration is written from this table.
 
