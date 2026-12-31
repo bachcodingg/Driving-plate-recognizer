@@ -41,8 +41,7 @@ FONTS = ("https://fontlibrary.org/assets/downloads/gl-nummernschild-eng/4f3e5cf8
 
 
 def _open(url: str, headers: dict | None = None):
-    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", **(headers or {})}),
-                                  timeout=120)
+    return urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=120)
 
 
 def filter_list(url: str, keep, parts: int = 12) -> list[bytes]:
@@ -73,7 +72,8 @@ def filter_list(url: str, keep, parts: int = 12) -> list[bytes]:
     return [header] + [r for r in rows if r != header]
 
 
-def openimages(workers: int = 32) -> None:
+def openimages(workers: int = 32, labels: Path | None = None) -> None:
+    """All photos with a plate, or only those named in a labels file."""
     OI.mkdir(parents=True, exist_ok=True)
     ids: dict[str, str] = {}
     for split, name in BOXES.items():
@@ -97,6 +97,11 @@ def openimages(workers: int = 32) -> None:
             w.writeheader()
             w.writerows(rows)
         print(f"credits for {len(rows)} photos", flush=True)
+
+    if labels:
+        with open(labels, encoding="utf-8") as f:
+            wanted_paths = {Path(r["path"]) for r in csv.DictReader(f) if "openimages" in r["path"]}
+        ids = {p.stem: p.parent.name for p in wanted_paths}
 
     def photo(item: tuple[str, str]) -> str | None:
         name, split = item
@@ -122,18 +127,23 @@ def openimages(workers: int = 32) -> None:
 
 
 def unpack(url: str, out: Path) -> None:
+    done = out / f".{url.split('/')[-2]}.done"            # each address has its own folder name
+    if done.exists():
+        return
     out.mkdir(parents=True, exist_ok=True)
     with _open(url) as r, zipfile.ZipFile(io.BytesIO(r.read())) as z:
         z.extractall(out)          # zipfile strips absolute paths and ".."
         print(f"{out}: {len(z.namelist())} entries")
+    done.touch()
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("what", choices=["openimages", "zenodo", "font"])
+    ap.add_argument("--labels", type=Path, help="openimages: only the photos named in this labels file")
     a = ap.parse_args()
     if a.what == "openimages":
-        openimages()
+        openimages(labels=a.labels)
     elif a.what == "zenodo":
         unpack(ZENODO, ROOT / "data" / "zenodo_eu")
     else:
