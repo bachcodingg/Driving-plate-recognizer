@@ -1,0 +1,24 @@
+{
+  "openimages": {
+    "n": 61,
+    "found": 61,
+    "plate_accuracy": 0.9672,
+    "ci95": [
+      0.8881,
+      0.991
+    ],
+    "right_except_gap": 0,
+    "char_accuracy": 0.9959
+  },
+  "all": {
+    "n": 61,
+    "found": 61,
+    "plate_accuracy": 0.9672,
+    "ci95": [
+      0.8881,
+      0.991
+    ],
+    "right_except_gap": 0,
+    "char_accuracy": 0.9959
+  }
+}
