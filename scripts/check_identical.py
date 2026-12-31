@@ -24,14 +24,14 @@ from src import manifest  # noqa: E402
 from src.eval.release import at_threshold, run  # noqa: E402
 
 
-def compare(new: pd.DataFrame, ref: pd.DataFrame, threshold: float) -> dict:
+def compare(new: pd.DataFrame, ref: pd.DataFrame, threshold: float, tolerance: float = 0.0) -> dict:
     ref = ref.set_index("path").loc[new["path"]].reset_index()
     diff = (new["conf"] - ref["conf"]).abs()
     changed = {"plate": int((new["pred"] != ref["pred"]).sum()),
                "valid format": int((new["valid"] != ref["valid"]).sum()),
                "plausible region": int((new["plausible"] != ref["plausible"]).sum()),
                "automatic decision": int((at_threshold(new, threshold) != at_threshold(ref, threshold)).sum()),
-               "confidence": int((diff > 0).sum())}
+               "confidence": int((diff > tolerance).sum())}
     return {"photos": len(new), "changed": changed, "largest confidence difference": float(diff.max()),
             "identical": not any(changed.values())}
 
@@ -42,6 +42,9 @@ def main() -> None:
     ap.add_argument("--weights", type=Path, default=ROOT / "weights" / "cn")
     ap.add_argument("--workers", type=int, default=2, help="about 2 GB of memory each")
     ap.add_argument("--limit", type=int, help="photos per condition (quick check)")
+    ap.add_argument("--tolerance", type=float, default=0.0,
+                    help="allowed difference in confidence; another processor rounds differently. Plates and "
+                         "decisions must be identical in any case")
     ap.add_argument("--out", type=Path, help="write the result as JSON")
     a = ap.parse_args()
     release = manifest.verify(a.weights)
@@ -49,7 +52,7 @@ def main() -> None:
     new = run(a.weights, "product_holdout", cal["tta"], a.limit, workers=a.workers, backend="onnx",
               loc_zoom=cal.get("loc_zoom"))
     res = {"release": release["version"], "reference_sha256": hashlib.sha256(a.reference.read_bytes()).hexdigest()}
-    res |= compare(new, pd.read_csv(a.reference, keep_default_na=False), cal["threshold"])
+    res |= compare(new, pd.read_csv(a.reference, keep_default_na=False), cal["threshold"], a.tolerance)
     print(json.dumps(res, indent=2))
     if a.out:
         a.out.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8", newline="\n")

@@ -9,6 +9,9 @@ command continues from the last evaluation.
 
 The checkpoint is chosen on synthetic plates the training never saw (another seed). That number only shows
 that training worked; how well real plates are read is measured by src/eval/real_plates.py.
+
+With --real, a share of every batch are real plates: the group "train" of a labels file, cut out where the
+detector finds them, each time with another small error and another light.
 """
 from __future__ import annotations
 
@@ -18,15 +21,16 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pandas as pd
 import torch
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
 
 from ..countries import CountryProfile, get_profile
 from ..data.augment import motion_blur
-from ..data.dataset import collate_plates, to_tensor
+from ..data.dataset import collate_plates, load_image, to_tensor
 from ..data.plate_generator import default_fonts, random_plate, wear
-from ..data.warp import warp_plate, warp_two_rows
+from ..data.warp import crops_for_reading, warp_plate, warp_two_rows
 from ..models.crnn import build_recognizer
 from ..utils.config import REPO_ROOT, JsonlLogger, load_config, new_run_dir, set_seed
 from .common import From, Resume, device, save_checkpoint
@@ -121,6 +125,65 @@ class SyntheticPlates(Dataset):
         return to_tensor(crop, self.mean, self.std), torch.tensor(self.profile.encode(text)), text
 
 
+def read_real(labels: Path, detector: Path, profile: CountryProfile, root: Path = REPO_ROOT) -> list:
+    """(cut-out with a margin, corners in it, text) of every plate in the group "train" that the detector finds."""
+    from ..eval.real_plates import find
+    from ..models.detector import load_detector
+
+    df = pd.read_csv(labels, dtype={"text": str})
+    held_out = set(df[df.group != "train"].text)
+    df = df[df.group == "train"]
+    if df.empty:
+        raise SystemExit(f'{labels} has no plates in the group "train"')
+    if both := held_out & set(df.text):
+        raise SystemExit(f"{len(both)} cars are in the group train and in another group: the test would be worthless")
+    if bad := [t for t in df.text if not profile.valid(t)]:
+        raise SystemExit(f"{len(bad)} labels are not valid {profile.code} plates")
+    model, out = load_detector(detector), []
+    for r in df.itertuples():
+        box = None if pd.isna(r.x1) else (r.x1, r.y1, r.x2, r.y2)
+        hit = find(model, load_image(root / r.path), box, 0.3)
+        if hit is None:
+            continue
+        img, corners = hit
+        margin = 0.4 * float(np.ptp(corners[:, 1]))
+        lo = np.maximum(corners.min(0) - margin, 0).astype(int)
+        hi = (corners.max(0) + margin).astype(int) + 1
+        out.append((img[lo[1]:hi[1], lo[0]:hi[0]].copy(), (corners - lo).astype(np.float32), r.text))
+    print(f"{len(out)} real plates for training; {len(df) - len(out)} not found by the detector", flush=True)
+    return out
+
+
+class Mixed(Dataset):
+    """Drawn plates, with a share of real ones."""
+
+    def __init__(self, drawn: SyntheticPlates, real: list, share: float):
+        self.drawn, self.real, self.share = drawn, real, share
+
+    def __len__(self) -> int:
+        return len(self.drawn)
+
+    def __getitem__(self, i: int):
+        rng = np.random.default_rng((self.drawn.seed, i, 7))
+        if rng.random() >= self.share:
+            return self.drawn[i]
+        d = self.drawn
+        img, corners, text = self.real[int(rng.integers(len(self.real)))]
+        h = float(np.ptp(corners[:, 1]))
+        moved = corners + rng.normal(0, 0.035, (4, 2)) * h
+        moved[:2, 0] += rng.normal(0, 0.05) * h
+        # a short plate can have one row or two: the text says nothing about it, so use the clear cases only
+        crops = crops_for_reading(img, moved.astype(np.float32), d.size, d.profile)
+        if len(crops) > 1:
+            return self.drawn[i]
+        x = crops[0].astype(np.float32) / 255
+        x = (np.clip(x, 0, 1) ** rng.uniform(0.7, 1.5) - 0.5) * rng.uniform(0.6, 1.15) + 0.5 + rng.uniform(-0.15, 0.15)
+        if rng.random() < 0.3:
+            x = cv2.GaussianBlur(x, (0, 0), float(rng.uniform(0.3, 1.2)))
+        crop = (np.clip(x, 0, 1) * 255).astype(np.uint8)
+        return to_tensor(crop, d.mean, d.std), torch.tensor(d.profile.encode(text)), text
+
+
 def _one_thread(_):
     cv2.setNumThreads(1)
     torch.set_num_threads(1)
@@ -137,7 +200,8 @@ def start_from(model: nn.Module, path: Path, country: str) -> None:
 
 
 def train(country: str, out: Path, steps: int, batch: int, lr: float, workers: int, eval_every: int = 1000,
-          init: Path | None = REPO_ROOT / "weights" / "cn" / "crnn.pt", seed: int = 42) -> dict:
+          init: Path | None = REPO_ROOT / "weights" / "cn" / "crnn.pt", seed: int = 42,
+          real: Path | None = None, real_share: float = 0.3, detector: Path | None = None) -> dict:
     profile = get_profile(country)
     cfg = load_config(REPO_ROOT / "config.yaml", [f"country={profile.code}"])
     cfg["crnn"].pop("plate_lengths", None)
@@ -156,13 +220,18 @@ def train(country: str, out: Path, steps: int, batch: int, lr: float, workers: i
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.1)
     scaler = torch.amp.GradScaler("cuda", enabled=dev.type == "cuda")
     ctc, ce = nn.CTCLoss(blank=0, zero_infinity=True), nn.NLLLoss()
-    resume = Resume(out / "resume.pt", {"steps": steps, "batch": batch, "lr": lr, "seed": seed}, model=model, opt=opt,
+    plan = {"steps": steps, "batch": batch, "lr": lr, "seed": seed}
+    data = SyntheticPlates(cfg, profile, steps * batch, seed)
+    if real is not None:
+        data = Mixed(data, read_real(real, detector, profile), real_share)
+        plan |= {"real": len(data.real), "real_share": real_share}
+    resume = Resume(out / "resume.pt", plan, model=model, opt=opt,
                     sched=sched, scaler=scaler)
     first, best = resume.load()
     best = best or {"plate_acc": -1.0}
     if first:
         print(f"continuing after step {first}", flush=True)
-    loader = DataLoader(From(SyntheticPlates(cfg, profile, steps * batch, seed), first * batch), **kw)
+    loader = DataLoader(From(data, first * batch), **kw)
     running, t0 = 0.0, time.time()
     for step, (x, y, lengths, _) in enumerate(loader, first + 1):
         model.train()
@@ -201,8 +270,14 @@ def main() -> None:
     ap.add_argument("--eval-every", type=int, default=1000)
     ap.add_argument("--init", type=Path, default=REPO_ROOT / "weights" / "cn" / "crnn.pt", help="weights to start from")
     ap.add_argument("--seed", type=int, default=42, help="another seed draws other plates")
+    ap.add_argument("--real", type=Path, help='labels file whose group "train" is mixed in')
+    ap.add_argument("--real-share", type=float, default=0.3)
+    ap.add_argument("--detector", type=Path, help="needed with --real: finds the corners")
     a = ap.parse_args()
-    print(train(a.country, a.out, a.steps, a.batch, a.lr, a.workers, a.eval_every, a.init, a.seed))
+    if a.real and not a.detector:
+        ap.error("--real needs --detector")
+    print(train(a.country, a.out, a.steps, a.batch, a.lr, a.workers, a.eval_every, a.init, a.seed,
+                a.real, a.real_share, a.detector))
 
 
 if __name__ == "__main__":

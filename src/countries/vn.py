@@ -4,7 +4,7 @@
     motorbike  29-H1 234.56    -> 29H1-23456      series: letter + digit, or two letters
 
 The gap is part of the key. Without it, the car 29H-112.34 and the older motorbike 29-H1 1234 would
-both be 29H11234. D and Đ are different letters and are never merged.
+both be 29H11234. The first release is for cars: motorbikes are read as a format, but not drawn for training. D and Đ are different letters and are never merged.
 
 Letters and colours come from a secondary source (docs/expansion_plan.md, source 4). The sizes are
 PROVISIONAL: take them from QCVN 08:2024 before training. Red army plates go to review.
@@ -26,7 +26,8 @@ def _formats() -> tuple[Format, ...]:
                                   ("motorbike", (_L, _D1), ("motorbike",))):
         for digits in (5, 4):
             out.append(Format(f"{name} {digits}", (_D1, _D) + series + (GAP,) + (_D,) * digits,
-                              ("white", "yellow", "blue"), layouts))
+                              ("white", "yellow", "blue"), layouts,
+                              share=0.0 if name == "motorbike" else 1.0))
     return tuple(out)
 
 
@@ -53,7 +54,7 @@ class Vietnam(GappedProfile):
 
 VN = Vietnam(
     code="vn", name="Vietnamese", vocab=tuple(_D + _L + GAP), formats=_formats(),
-    layouts=(Layout("long", 520, 110), Layout("short", 330, 165, rows=2), Layout("motorbike", 190, 140, rows=2)),
+    layouts=(Layout("long", 520, 110), Layout("short", 330, 165, rows=2), Layout("motorbike", 190, 140, rows=2, share=0.0)),
     styles=(Style("white", (240, 240, 240), (15, 15, 15), 0.8), Style("yellow", (240, 190, 30), (15, 15, 15), 0.15),
             Style("blue", (25, 70, 160), (250, 250, 250), 0.05)),
     aspect_range=(0.7, 9.0), example="30A-123.45",
