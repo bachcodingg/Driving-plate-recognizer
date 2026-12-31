@@ -506,3 +506,23 @@ def test_two_row_plate_is_read_as_one_line():
     assert crop[5:40, 5:75, 0].min() > 200 and crop[5:40, 85:155, 2].min() > 200
     reader.profile = CN
     assert reader.warp(image, quad)[5:20, :, 0].min() > 200                   # one row: whole plate at full width
+
+
+def test_api_for_a_german_site(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from src.engine import ReadEngine
+    from src.service.api import create_app
+    from src.settings import Settings
+
+    s = Settings(api_keys=("secret-key",), country="de", weights_dir=tmp_path, db_path=tmp_path / "e.sqlite3")
+    engine = ReadEngine(s.config_path, tmp_path, country="de")            # no release exists yet: empty reader
+    with TestClient(create_app(s, engine=engine)) as c:
+        assert c.get("/readyz").status_code == 503
+        assert c.get("/v1/model", headers=H).json()["country"] == "de"
+        assert c.put("/v1/allowlist/b-ab 123", headers=H, json={}).json()["plate"] == "B-AB123"
+        r = c.put("/v1/allowlist/BAB123", headers=H, json={})
+        assert r.status_code == 422 and "Type the gap" in r.json()["detail"]
+        assert c.put("/v1/allowlist", headers=H, json={"plates": ["M-A 1", "BAB123"]}).status_code == 422
+        assert c.put("/v1/allowlist", headers=H, json={"plates": ["M-A 1", "BA-B 123"]}).json() == {"count": 2}
+        assert c.delete("/v1/allowlist/M A 1", headers=H).json() == {"deleted": "M-A1"}
