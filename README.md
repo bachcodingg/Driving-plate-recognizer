@@ -106,7 +106,7 @@ The app is an operator console with four tabs. **Read plate** takes an upload, t
 
 Upload an image or pick a sample. The app draws the predicted quadrilateral, shows the warped crop, and runs both recognizers. For each one it shows the string, the per-character confidence, the inference time and an **Accept** or **Send to review** badge. A sidebar toggle switches between LocNet and the classical HSV localizer. Images are processed in memory and never stored.
 
-Other countries: the profiles for Germany, Vietnam and the USA are in place, but **only China has a trained release**. A first German reader, trained on drawn plates only, reads 131 of 138 real test plates completely right; see [`docs/germany.md`](docs/germany.md) for what that does and does not show. `PLATE_COUNTRY` selects the profile. Make synthetic training plates with:
+Other countries: the profiles for Germany, Vietnam and the USA are in place, but **only China has a trained release**. A first German reader, trained on drawn plates only, reads 131 of 138 real test plates completely right; see [`docs/germany.md`](docs/germany.md) for what that does and does not show. Training for new countries runs on Google Colab: [`docs/colab.md`](docs/colab.md). `PLATE_COUNTRY` selects the profile. Make synthetic training plates with:
 
 ```bash
 python -m src.data.plate_generator --country de --n 1000 --out data/synthetic/de
