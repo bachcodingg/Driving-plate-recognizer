@@ -14,6 +14,9 @@ data/CCPD2019
 data/CCPD2020
 data/synthetic
 data/_downloads
+data/openimages
+data/zenodo_eu
+data/germany
 build/
 *.jpg
 
@@ -31,6 +34,7 @@ checkpoints/
 # Fonts are downloaded by scripts/download_font.py
 app/fonts/*.otf
 app/fonts/*.ttf
+app/fonts/gl-nummernschild
 
 # Notebooks / IDE
 .ipynb_checkpoints/
