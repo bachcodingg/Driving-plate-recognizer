@@ -80,6 +80,7 @@ Place it where drivers can still turn around.
    This deletes every event and picture stored under that plate, including unresolved reviews. It also masks the plate in the audit log and in other cars' events. Leave out `include_allowlist` to keep the registration.
 
    Check the answer: `"traces_removed": true` means the database file was rebuilt, so no old copy is left in it. If it is `false`, the database was busy: send the request again. Automatic deletion after the retention period removes the entries but does not rebuild the file each time, so fragments can stay in unused space until the next rebuild. Disk encryption covers that case.
+   Germany, Vietnam and USA: type the plate with its gap or state. The answer then also has `similar_events`, the numbers of events with the same characters but another or no gap or state. They can belong to someone else, so nothing is deleted there. Look at each one. If a misread event is this car, delete it by the text it was read as.
 4. Delete the plate from backups and webhook receivers too, or note when those copies expire.
 5. A misread event is stored under the wrong plate and will not be found. Search by time as well if the person names one.
 6. Record the request and the date of the answer, without the plate. The audit log keeps an `erase_plate` entry with counts only.
