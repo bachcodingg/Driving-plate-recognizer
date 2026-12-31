@@ -8,7 +8,8 @@ of the photo is meant; without a box the picture is a close-up of one plate. The
 its gap. The file names real cars, so it stays in data/ and is not committed; only the summary is.
 
 A plate counts as read only if it was found and every character and the position of the gap are right.
-Use the group "dev" to try things out and "test" only to report.
+Groups: "train" for fine-tuning, "dev" to try things out, "test" only to report, "final" for the one
+measurement before a release. A car belongs to one group only.
 """
 from __future__ import annotations
 
@@ -82,7 +83,7 @@ def main() -> None:
     ap.add_argument("--detector", type=Path, required=True)
     ap.add_argument("--min-score", type=float, default=0.3, help="detections below this score are ignored")
     ap.add_argument("--labels", type=Path, required=True)
-    ap.add_argument("--group", choices=["dev", "test"], required=True)
+    ap.add_argument("--group", choices=["dev", "test", "final"], required=True)
     ap.add_argument("--out", type=Path, help="summary (JSON, no plates)")
     ap.add_argument("--reads", type=Path, help="every read with its label (CSV, keep it private)")
     a = ap.parse_args()
@@ -90,6 +91,8 @@ def main() -> None:
     model, cfg = load(a.weights, profile.code)
     df = pd.read_csv(a.labels, dtype={"text": str})
     df = df[df.group == a.group].reset_index(drop=True)
+    if df.empty:
+        raise SystemExit(f'{a.labels} has no plates in the group "{a.group}"')
     bad = [t for t in df.text if not profile.valid(t)]
     if bad:
         raise SystemExit(f"{len(bad)} labels are not valid {profile.code} plates, first: {bad[0]}")
