@@ -1,0 +1,14 @@
+{
+  "release": "1.0.0-rc2",
+  "reference_sha256": "ca54dd6a5e6a11f23c4c16d848e99c60fb8126e57100b352c1779ff01c2ced52",
+  "photos": 7600,
+  "changed": {
+    "plate": 0,
+    "valid format": 0,
+    "plausible region": 0,
+    "automatic decision": 0,
+    "confidence": 0
+  },
+  "largest confidence difference": 0.0,
+  "identical": true
+}
