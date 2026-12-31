@@ -105,7 +105,7 @@ The app is an operator console with four tabs. **Read plate** takes an upload, t
 
 Upload an image or pick a sample. The app draws the predicted quadrilateral, shows the warped crop, and runs both recognizers. For each one it shows the string, the per-character confidence, the inference time and an **Accept** or **Send to review** badge. A sidebar toggle switches between LocNet and the classical HSV localizer. Images are processed in memory and never stored.
 
-Docker (CPU): `make docker-build && make docker-run`, then open http://localhost:8501.
+Docker (CPU): follow [`docs/operations.md`](docs/operations.md) to create an API key and a console account, then open http://localhost:8501. Privacy templates are in [`docs/privacy.md`](docs/privacy.md), the plan for other countries in [`docs/expansion_plan.md`](docs/expansion_plan.md).
 
 ## Team workflow
 

@@ -101,15 +101,29 @@ python -m src.eval.release latency   --weights build/release                    
 - CI: add the ONNX and FastAPI requirements, and run the product tests on Python 3.11.
 - **Exit:** a clean machine goes from clone to first read in under 15 minutes by following the docs.
 
+**Done (2026-12-31).** From clone to ready took about 7.5 minutes; the base image and system packages were already cached. `scripts/smoke_docker.py` passes every check, including webhook and barrier signatures.
+- CI already installed ONNX and FastAPI and passes on Python 3.11.
+- Fixed: compose tried to pull the console image from Docker Hub on a clean machine.
+- Fixed: package versions were not pinned. `requirements.lock` holds the tested ones.
+- Docker needs about 3 GB of free memory; the first builds failed because other containers used it.
+
 ### Day 7: close the security gaps
 - **Console login:** today the console has no login. Add OIDC through Streamlit's `st.login`, or require a reverse proxy with SSO, and document it.
 - Add a per-key rate limit on `/v1/reads`, plus rotation instructions for API keys.
 - Run `/security-review` on the branch and fix its findings.
 
+**Done (2026-12-31).** Console accounts with lockout instead of OIDC, because a gatehouse PC often has no identity provider; SSO is possible at a proxy. Rate limit, key check before the upload is read, key rotation guide. The review found one medium issue, in the new deletion route, and it is fixed (see `docs/review_rounds.md`, R3).
+
 ### Day 8: load, soak and recovery
 - 4 lanes × 1 read per 5 s for 1 hour against the API. Record p95 latency, memory growth (must be flat) and error rate.
 - Kill the API mid-read and restart it: no corrupted database, pending reviews survive.
 - Restore from a backup, and check that the retention purge deleted what it should.
+
+**Done (2026-12-31), with one change:** the hour was compressed. Results in `reports/results/holdout/soak.json`.
+- Planned load (4 lanes, one read per 5 s each) for one minute: p95 168 ms, no errors.
+- 2,880 reads, as many as in that hour, sent in 4 minutes: no errors, memory between 698 and 703 MB. This finds memory that grows per read, **not** problems that need hours or days. Run a 24-hour test on the pilot machine.
+- Three hard kills during reads: none of 224 confirmed reads and none of 19 pending reviews lost; ready again in about 3 s.
+- Backup, restore and retention purge checked with the documented commands.
 
 ### Day 9: the trust pack
 - `docs/privacy.md`:
@@ -124,6 +138,8 @@ python -m src.eval.release latency   --weights build/release                    
 - **Judge pass:** every number in the README, plan, model card and review document traces back to a file in `reports/results/`.
 - Write the **Round 3** section of `docs/review_rounds.md`.
 
+**Done (2026-12-31).** The lawful-basis and DPIA texts are templates and need a lawyer.
+
 ### Day 10: release candidate
 - Commit on `product` (with your approval) and tag `v1.0.0-rc1`. Make sure `main` and the submission zip stay unchanged.
 - Write a one-page pilot offer: shadow mode for 2 weeks, then live, with the KPIs from the plan.
@@ -134,6 +150,19 @@ python -m src.eval.release latency   --weights build/release                    
   - soak test passed;
   - privacy pack written;
   - legal answer received.
+
+**Result (2026-12-31): go for a shadow-mode pilot, no-go for unattended live use.**
+
+| Check | Status |
+|---|---|
+| Release gate | Passed; blur is still below 99% |
+| Docker smoke test | Passed |
+| Security findings | Closed |
+| Soak test | Passed in compressed form; 24-hour test open |
+| Privacy pack | Written; not checked by a lawyer |
+| Legal answer | **Open (yours)** |
+
+The tag is `v1.0.0-rc2`, matching the model release. The pilot offer is in [`pilot_offer.md`](pilot_offer.md), the next countries in [`expansion_plan.md`](expansion_plan.md).
 
 ---
 

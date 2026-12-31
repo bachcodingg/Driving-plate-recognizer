@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from src import manifest  # noqa: E402
+from src.auth import Login, parse_users  # noqa: E402
 from src.engine import ReadEngine, ReadResult  # noqa: E402
 from src.gate import ACCEPT, DENY, OPEN, REVIEW, GateDecision, normalize_plate, parse_allowlist  # noqa: E402
 from src.imageio import ImageError, decode_image, encode_jpeg  # noqa: E402
@@ -112,8 +113,34 @@ def get_engine(weights_dir: str) -> tuple[ReadEngine, str | None]:
 @st.cache_resource
 def get_store(db_path: str) -> Store:
     st_ = Store(db_path)
-    st_.purge(get_settings().retention_days)
+    st_.purge(get_settings().retention_days, audit_days=get_settings().audit_retention_days)
     return st_
+
+
+@st.cache_resource
+def get_login(users: str) -> Login:
+    return Login(parse_users(users))   # shared by all sessions, so the lockout counts across browsers
+
+
+def require_login(users: str) -> str:
+    """Signed-in user name; stops the page until someone signs in."""
+    if not users:
+        st.error("No console accounts are configured. Run `python -m src.auth <name>` and put the result in "
+                 "`PLATE_CONSOLE_USERS` (see docs/operations.md).")
+        st.stop()
+    login = get_login(users)
+    user = st.session_state.get("user")
+    if user in login.users:
+        return user
+    with st.form("login", border=True):
+        name = st.text_input("User", key="login_name")
+        password = st.text_input("Password", type="password", key="login_password")
+        if st.form_submit_button("Sign in", type="primary"):
+            if login.check(name.strip(), password):
+                st.session_state["user"] = name.strip()
+                st.rerun()
+            st.error("Wrong user or password. After 5 failures an account is locked for a minute.")
+    st.stop()
 
 
 @st.cache_data
@@ -530,15 +557,25 @@ def main() -> None:
     st.markdown("<div class='app-sub'>Find the plate, straighten it, read it, and decide whether the barrier "
                 "opens. Runs on CPU on site; images never leave this machine.</div>", unsafe_allow_html=True)
 
+    user = require_login(s.console_users) if s.require_login or s.console_users else None
+
     with st.sidebar:
         st.header("Gate")
-        operator = st.text_input("Operator", key="operator", placeholder="your name",
-                                 help="Recorded with every review decision and allowlist change.").strip()
+        if user:
+            operator = user   # decisions are recorded under the signed-in account
+            st.markdown(f"Signed in as **{html.escape(user)}**")
+            if st.button("Sign out", key="sign_out"):
+                st.session_state.clear()
+                st.rerun()
+        else:
+            operator = st.text_input("Operator", key="operator", placeholder="your name",
+                                     help="Recorded with every review decision and allowlist change.").strip()
         lane = st.text_input("Lane", "default", key="lane")
         engineer = st.toggle("Engineer view", key="engineer", help="Expand model comparison and per-character tables")
         with st.expander("Advanced", expanded=engineer):
-            weights_dir = st.text_input("weights folder", str(s.weights_dir.relative_to(ROOT))
-                                        if s.weights_dir.is_relative_to(ROOT) else str(s.weights_dir), key="weights_dir")
+            weights_dir = str(s.weights_dir.relative_to(ROOT)) if s.weights_dir.is_relative_to(ROOT) else str(s.weights_dir)
+            if not user:   # development only: an installed console runs the verified release and nothing else
+                weights_dir = st.text_input("weights folder", weights_dir, key="weights_dir")
             engine, weights_warning = get_engine(weights_dir)
             options = (["LocNet (CNN)"] if engine.reader.locnet is not None else []) + ["Classical (HSV)"]
             loc_choice = st.radio("localization", options, key="localizer")

@@ -72,3 +72,36 @@ Numbers come from `reports/results/holdout/` (7,600 images never used for traini
 | R2-C1 | The ONNX backend, the product default, was slower than PyTorch (p95 507 ms). The latency check measured PyTorch only. | ONNX sessions no longer busy-wait: p95 118 ms on a laptop CPU. The check now measures the shipped backend. |
 | R2-C2 | An interrupted fine-tune lost all progress. | State is saved every epoch; `--resume` continues. |
 | R2-C3 | JSON files written on Windows got other line endings after a git checkout, so their SHA-256 would not match the manifest and the product would refuse to start. | Release JSON files are written with LF; model files are marked binary in `.gitattributes`. |
+
+---
+
+## Round 3: installable and trustworthy (2026-12-31)
+
+### Judge
+
+| # | Finding | Fix |
+|---|---|---|
+| R3-J1 | Stability was claimed, never measured. | Load, soak and kill tests in `scripts/soak_docker.py`; results in `reports/results/holdout/soak.json`. **Open:** a real 24-hour run. |
+| R3-J2 | The product plan still quoted the course models as the current state. | Dated update at the top of `docs/product_plan.md`, with a source for each number. |
+| R3-J3 | **Open:** no live camera, one region, no paying customer, no legal opinion. | Shadow-mode pilot (`docs/pilot_offer.md`). |
+
+### Product owner
+
+| # | Finding | Fix |
+|---|---|---|
+| R3-P1 | The documented install command failed on a clean machine: compose tried to download the console image. | Both services build locally. The smoke test covers the whole flow. |
+| R3-P2 | A driver's deletion request could not be answered. | `DELETE /v1/plates/{plate}` and the procedure in `docs/privacy.md`. |
+| R3-P3 | The restore instructions could mix the old database into the restored one. | New tested commands that also remove the old `-wal` and `-shm` files. |
+
+### Senior engineer
+
+| # | Finding | Fix |
+|---|---|---|
+| R3-C1 | The console had no login; anyone on the network could open the gate. | Accounts with scrypt hashes and lockout. In Docker the console stays closed until one exists. |
+| R3-C2 | The placeholder key from `.env.example` worked as a real key. | It is never accepted. |
+| R3-C3 | Uploads were read before the API key was checked. | Key, size and rate are checked from the headers first. |
+| R3-C4 | A mistyped expiry date meant a visitor pass that never expired. | Dates are validated (`422`). |
+| R3-C5 | Security review: the first version of the deletion route replaced raw text, so it could falsify the audit log and damage other plates' entries. | Only plate fields and whole plates are masked. Tests cover both cases. |
+| R3-C6 | Deleted plates stayed readable in unused parts of the database file, even with SQLite's `secure_delete`. | A deletion request rebuilds the file and reports whether that worked. |
+| R3-C7 | Plates appeared in the API log, and audit entries were kept forever. | Masked paths; `PLATE_AUDIT_RETENTION_DAYS`. |
+| R3-C8 | Package versions were not pinned, so a rebuild could differ from the tested image. | `requirements.lock`. |

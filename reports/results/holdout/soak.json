@@ -1,0 +1,62 @@
+{
+  "date": "2026-12-31",
+  "image": "1.0.0-rc2, Docker Desktop on a laptop, 4 CPUs and 4 GB for all containers",
+  "note": "load = planned rate, nothing else running. soak = one hour of reads sent back to back while the unit tests ran, so its latency is not a benchmark.",
+  "load": {
+    "reads": 48,
+    "lanes": 4,
+    "seconds": 59,
+    "reads_per_s": 0.81,
+    "errors": 0,
+    "first_errors": [],
+    "p50_ms": 139,
+    "p95_ms": 168,
+    "max_ms": 173,
+    "api_rss_mb": [
+      640.3,
+      639.6,
+      639.2,
+      638.2,
+      637.9,
+      637.9,
+      637.6,
+      637.6,
+      637.6
+    ]
+  },
+  "recovery": {
+    "kills": 3,
+    "acknowledged_reads": 224,
+    "acknowledged_reads_lost": 0,
+    "reviews_before": 19,
+    "reviews_lost": 0,
+    "integrity_check": "ok",
+    "ready_again_s": [
+      3.2,
+      2.9,
+      2.9
+    ]
+  },
+  "soak": {
+    "reads": 2880,
+    "lanes": 4,
+    "seconds": 256,
+    "reads_per_s": 11.25,
+    "errors": 0,
+    "first_errors": [],
+    "p50_ms": 334,
+    "p95_ms": 459,
+    "max_ms": 1397,
+    "api_rss_mb": [
+      698.3,
+      699.8,
+      703.3,
+      699.7,
+      703.2,
+      699.6,
+      702.7,
+      702.5,
+      698.9
+    ]
+  }
+}

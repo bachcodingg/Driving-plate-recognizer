@@ -5,15 +5,16 @@ console read and write at the same time. Every change an operator makes (resolvi
 editing the allowlist, a manual open) goes to the audit table with who did it and when.
 
 Privacy: plate crops are stored only if enabled, and `purge` deletes events and crops older than the
-retention period (run it daily; the API does it on start-up and every hour).
+retention period (run it daily; the API does it on start-up and every hour). `erase_plate` answers a deletion request.
 """
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from .gate import REVIEW, normalize_plate
@@ -84,6 +85,7 @@ class Store:
         if self.path != ":memory:":
             self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
+        self._conn.execute("PRAGMA secure_delete=ON")   # overwrite deleted plates and crops on disk
         self._conn.executescript(SCHEMA)
 
     @contextmanager
@@ -222,6 +224,12 @@ class Store:
         p = normalize_plate(plate)
         if not p:
             raise ValueError("empty plate")
+        for name, ts in (("valid_from", valid_from), ("valid_until", valid_until)):
+            if ts:
+                try:
+                    _norm(ts, end_of_day=True, strict=True)
+                except (ValueError, OverflowError):  # an unreadable end date would otherwise never expire
+                    raise ValueError(f"{name} must be an ISO date or time, for example 2027-01-31") from None
         with self._tx() as c:
             c.execute("INSERT INTO allowlist (plate, label, valid_from, valid_until, created_ts) VALUES (?,?,?,?,?) "
                       "ON CONFLICT(plate) DO UPDATE SET label=excluded.label, valid_from=excluded.valid_from, "
@@ -248,13 +256,70 @@ class Store:
         return len(plates)
 
     # ------------------------------------------------------------------ retention
-    def purge(self, retention_days: int, actor: str = "system") -> int:
+    def erase_plate(self, plate: str, actor: str, include_allowlist: bool = False) -> dict:
+        """Delete all events of a plate and mask it wherever else it is mentioned. The audit entry
+        records that an erasure happened and how much was deleted, not which plate."""
+        p = normalize_plate(plate)
+        if not p:
+            raise ValueError("empty plate")
+        mask = "[erased]"
+        with self._tx() as c:
+            n = c.execute("DELETE FROM events WHERE plate = ? OR final_plate = ?", (p, p)).rowcount
+            # other cars' events can name this plate: as a near match, as Model B's reading, or in a text
+            c.execute("UPDATE events SET matched = NULL WHERE matched = ?", (p,))
+            c.execute("UPDATE events SET model_b = NULL WHERE model_b = ?", (p,))
+            c.create_function("mask_plate", 1, lambda text: _mask(text, p, mask))
+            c.execute("UPDATE events SET reason = mask_plate(reason), note = mask_plate(note) "
+                      "WHERE reason != mask_plate(reason) OR note != mask_plate(note)")
+            listed = 0
+            if include_allowlist:
+                listed = c.execute("DELETE FROM allowlist WHERE plate = ?", (p,)).rowcount
+            c.execute("UPDATE allowlist SET label = mask_plate(label) WHERE label != mask_plate(label)")
+            # only the fields that hold plates or free text: the action and the event number must survive
+            for row in c.execute("SELECT id, detail FROM audit").fetchall():
+                old = json.loads(row["detail"] or "{}")
+                new = {k: _mask(v, p, mask) if k in ("plate", "read_as", "label") else v for k, v in old.items()}
+                if new != old:
+                    c.execute("UPDATE audit SET detail = ? WHERE id = ?",
+                              (json.dumps(new, ensure_ascii=False), row["id"]))
+            out = {"events_deleted": n, "allowlist_deleted": listed}
+            self.audit(actor, "erase_plate", out, conn=c)
+        return out | {"traces_removed": self._rebuild_file()}
+
+    def purge(self, retention_days: int, actor: str = "system", audit_days: int | None = None) -> int:
         cutoff = iso(now_utc() - timedelta(days=retention_days))
         with self._tx() as c:
             n = c.execute("DELETE FROM events WHERE ts < ? AND status != 'pending'", (cutoff,)).rowcount
             if n:
                 self.audit(actor, "retention_purge", {"deleted": n, "before": cutoff}, conn=c)
+            if audit_days:   # audit details name plates too
+                c.execute("DELETE FROM audit WHERE ts < ?", (iso(now_utc() - timedelta(days=audit_days)),))
+        self._truncate_wal()
         return n
+
+    def _rebuild_file(self) -> bool:
+        """secure_delete misses old copies in the unused part of index pages; only a rebuild removes them.
+        False if another process kept the database busy: the rows are gone, but repeat the request later."""
+        try:
+            self._query("VACUUM")
+            busy = self._query("PRAGMA wal_checkpoint(TRUNCATE)")[0][0]
+            return not busy
+        except sqlite3.OperationalError:
+            return False
+
+    def _truncate_wal(self) -> None:
+        """Deleted rows live on in the write-ahead log until it is truncated. If the other process is
+        reading right now, SQLite skips this and the hourly purge tries again."""
+        self._query("PRAGMA wal_checkpoint(TRUNCATE)")
+
+
+def _mask(text: str | None, plate: str, mask: str) -> str | None:
+    """Replace `plate` in free text, also when typed with separators or in lower case, but never as part
+    of a longer plate."""
+    if not text:
+        return text
+    body = r"[\s·•\-_.]*".join(map(re.escape, plate))
+    return re.sub(rf"(?<![A-Za-z0-9]){body}(?![A-Za-z0-9])", mask, text, flags=re.IGNORECASE)
 
 
 def _active(row: dict, at: datetime | None = None) -> bool:
@@ -266,15 +331,25 @@ def _active(row: dict, at: datetime | None = None) -> bool:
     return True
 
 
-def _norm(ts: str, end_of_day: bool) -> str:
+def _norm(ts: str, end_of_day: bool, strict: bool = False) -> str:
     """Accept '2026-12-31' or a full ISO time; compare as UTC ISO strings. A bare date means the
     start of that day for valid_from and its end for valid_until."""
     try:
         dt = datetime.fromisoformat(ts)
     except ValueError:
+        if strict:
+            raise
         return ts
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    if len(ts) == 10 and end_of_day:
+    if end_of_day and _is_bare_date(ts):
         dt = dt.replace(hour=23, minute=59, second=59)
     return iso(dt)
+
+
+def _is_bare_date(ts: str) -> bool:
+    try:
+        date.fromisoformat(ts)
+        return True
+    except ValueError:
+        return False
