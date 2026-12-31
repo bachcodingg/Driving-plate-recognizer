@@ -62,6 +62,8 @@ def run(weights: Path, split: str, tta: bool, limit: int | None = None, device: 
     """Read every image of the split. With workers > 1 the images are shared out over processes;
     the rows stay in split order."""
     df = pd.read_csv(SPLITS / f"{split}.csv")
+    if "synthetic" in set(df["subset"]):
+        raise SystemExit(f"{split} contains synthetic images: calibrate and measure on real photos only")
     if limit:
         df = df.groupby("subset").head(limit)
     bar = dict(total=len(df), desc=f"{split} tta={tta}", mininterval=5)

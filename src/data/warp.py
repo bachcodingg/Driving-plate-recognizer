@@ -8,6 +8,8 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from ..countries import CountryProfile
+
 CROP_H, CROP_W = 48, 160
 
 
@@ -42,6 +44,17 @@ def warp_two_rows(image: np.ndarray, corners: np.ndarray, size: tuple[int, int] 
     h, w = size
     both = warp_plate(image, corners, (2 * h, w // 2))
     return np.hstack([both[:h], cv2.resize(both[h:], (w - w // 2, h))])
+
+
+def crop_for_reading(image: np.ndarray, corners: np.ndarray, size: tuple[int, int],
+                     profile: CountryProfile) -> np.ndarray:
+    """The crop the recognizer sees, in training and at the gate: one line of text. The shape of the
+    quadrilateral tells whether the plate has one row or two."""
+    c = np.asarray(corners, dtype=float)
+    width = np.linalg.norm(c[1] - c[0]) + np.linalg.norm(c[2] - c[3])
+    height = np.linalg.norm(c[3] - c[0]) + np.linalg.norm(c[2] - c[1])
+    two_rows = profile.layout_for(width / max(height, 1e-6)).rows == 2
+    return (warp_two_rows if two_rows else warp_plate)(image, corners, size)
 
 
 def expand_quad(corners: np.ndarray, margin: float) -> np.ndarray:

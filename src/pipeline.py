@@ -16,7 +16,7 @@ import torch
 from . import manifest
 from .countries import DEFAULT, CountryProfile, get_profile
 from .data.dataset import to_tensor
-from .data.warp import bbox_from_corners, denormalize_corners, warp_plate, warp_two_rows
+from .data.warp import bbox_from_corners, crop_for_reading, denormalize_corners
 from .models.crnn import CRNN, MultiHeadRecognizer
 from .models.decode import Decoded, decode_batch
 from .models.hog_svm import HOGSVMRecognizer
@@ -140,11 +140,7 @@ class PlateReader:
         return corners, (time.perf_counter() - t0) * 1000
 
     def warp(self, image: np.ndarray, corners: np.ndarray) -> np.ndarray:
-        c = np.asarray(corners, dtype=float)
-        width = np.linalg.norm(c[1] - c[0]) + np.linalg.norm(c[2] - c[3])
-        height = np.linalg.norm(c[3] - c[0]) + np.linalg.norm(c[2] - c[1])
-        two_rows = self.profile.layout_for(width / max(height, 1e-6)).rows == 2
-        return (warp_two_rows if two_rows else warp_plate)(image, corners, self.crop_size)
+        return crop_for_reading(image, corners, self.crop_size, self.profile)
 
     # ------------------------------------------------------------ recognition
     def _accept(self, model: str, confidence: float) -> bool | None:
