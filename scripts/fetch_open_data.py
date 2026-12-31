@@ -4,11 +4,7 @@
     python scripts/fetch_open_data.py zenodo         # 3 MB
     python scripts/fetch_open_data.py font           # the German plate typeface, 0.1 MB
 
-Open Images V7: the photos listed for the class "Vehicle registration plate". Boxes: Google, CC BY 4.0.
-Photos: listed as CC BY 2.0, author and licence of each one go to data/openimages/credits.csv. Google
-does not guarantee the licence of a photo, so check the original page before showing one in public.
-Zenodo 3967850 (Adaptant Solutions): cropped plates, CC BY 4.0.
-Font GL-Nummernschild (Gutenberg Labo): M+ licence, see the text inside the archives.
+
 
 The photos show real plates, so they are personal data: they stay in data/ (never committed). Files
 that are already there are not downloaded again.
