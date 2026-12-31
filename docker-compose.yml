@@ -5,13 +5,16 @@ services:
   api:
     build: .
     image: plate-reader
+    pull_policy: never          # build here; never fetch a stranger's "plate-reader" from Docker Hub
     env_file: .env
     ports: ["8000:8000"]
     volumes: ["plate-data:/data"]
     restart: unless-stopped
 
   console:
+    build: .
     image: plate-reader
+    pull_policy: never
     depends_on: [api]
     env_file: .env
     command: ["streamlit", "run", "app/app.py", "--server.address=0.0.0.0", "--server.port=8501",

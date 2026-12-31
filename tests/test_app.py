@@ -59,3 +59,23 @@ def test_app_reads_sample_with_trained_weights(synth_cfg, tmp_path):
         assert not at.exception, at.exception
     finally:
         dst.unlink(missing_ok=True)
+
+
+def test_console_login(monkeypatch):
+    from src.auth import make_entry
+
+    monkeypatch.setenv("PLATE_REQUIRE_LOGIN", "1")
+    monkeypatch.setenv("PLATE_CONSOLE_USERS", "")
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    assert at.error and not at.tabs                          # no accounts: closed, not open
+    monkeypatch.setenv("PLATE_CONSOLE_USERS", make_entry("alice", "correct horse"))
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    assert not at.tabs
+    at.text_input(key="login_name").set_value("alice")
+    at.text_input(key="login_password").set_value("wrong password")
+    at.button[0].click().run()
+    assert at.error and not at.tabs
+    at.text_input(key="login_password").set_value("correct horse")
+    at.button[0].click().run()
+    assert not at.exception and at.tabs
+    assert not any(t.key in ("operator", "weights_dir") for t in at.text_input)

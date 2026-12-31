@@ -202,6 +202,131 @@ def test_api_rejects_bad_input(api):
     assert api.post("/v1/events/99999/resolve", headers=H, json={"action": "OPEN"}).status_code == 404
 
 
+def test_api_checks_key_and_size_before_reading_the_body(api):
+    files = [("images", ("x.jpg", b"garbage", "image/jpeg"))]
+    assert api.post("/v1/reads", files=files).status_code == 401
+    assert api.get("/v1/events", headers={"X-API-Key": "sch\u00fcssel".encode("latin-1")}).status_code == 401
+    assert api.post("/v1/reads", headers=H | {"Content-Length": str(10**10)}, content=b"x").status_code == 413
+    assert api.post("/v1/reads", headers=H, content=iter([b"x"])).status_code == 411      # chunked, no length
+
+
+def test_api_erases_a_plate(api, caplog):
+    caplog.set_level("INFO", logger="plate")
+    assert api.put("/v1/allowlist/皖E55555", headers=H, json={}).status_code == 200
+    r = api.delete("/v1/plates/皖E55555?include_allowlist=true", headers=H)
+    assert r.json() == {"events_deleted": 0, "allowlist_deleted": 1, "traces_removed": True}
+    assert "皖E55555" not in api.get("/v1/audit", headers=H).text
+    assert "皖E55555" not in caplog.text and "%E7" not in "".join(str(vars(x)) for x in caplog.records if x.name == "plate.api")
+    assert api.put("/v1/allowlist/皖E55555", headers=H, json={"valid_until": "31.12.2026"}).status_code == 422
+
+
+def test_erase_plate_leaves_no_trace(tmp_path):
+    db = tmp_path / "e.sqlite3"
+    st = Store(db)
+    st.add_event(_result("皖A12345"), crop_jpeg=b"jpg")
+    b = st.add_event(_result("皖A12845", "REVIEW"))
+    st.resolve(b, "OPEN", "alice", plate="皖A12345", note="really 皖A12345")
+    near = _result("皖A12346", "REVIEW") | {"matched_plate": "皖A12345",
+                                            "reason": "One character away from registered plate 皖A12345"}
+    c = st.add_event(near)
+    assert st.erase_plate("皖a·12345", "dpo") == {"events_deleted": 2, "allowlist_deleted": 0, "traces_removed": True}
+    assert [e["id"] for e in st.list_events()] == [c]
+    st.close()
+    for f in tmp_path.iterdir():
+        assert "皖A12345".encode() not in f.read_bytes(), f.name
+
+
+def test_erase_plate_cleans_index_pages(tmp_path):
+    """secure_delete alone leaves old copies in index pages for some insert orders; seed 17 is one (4 copies)."""
+    import random
+
+    db, rnd = tmp_path / "e.sqlite3", random.Random(17)
+    plates = ["皖A12345", "皖HX3635", "皖AAU362", "苏NWY771", "皖AX665W", "皖AMA355", "皖A018Q7", "皖ARP135",
+              "皖AD56005", "皖AF08528", "皖AD41988"]
+    st = Store(db)
+    st._conn.execute("PRAGMA synchronous=OFF")      # speed only
+    for i in range(3000):
+        k = (i + rnd.choice([-1, 0, 1])) % 11
+        st.add_event({"plate": plates[k], "confidence": 0.9, "decision": "REVIEW" if k == 4 else "ACCEPT", "reason": "r"})
+    assert st.erase_plate("皖A12345", "dpo")["traces_removed"]
+    st.close()
+    assert "皖A12345".encode() not in db.read_bytes()
+
+
+def test_erase_plate_touches_nothing_else(tmp_path):
+    st = Store(tmp_path / "e.sqlite3")
+    st.upsert_plate("皖AD12345", "admin", label="second car of 皖ad·1234")
+    e = st.add_event(_result("皖AD12345", "REVIEW") | {"model_b": "皖AD1234"})
+    st.resolve(e, "OPEN", "alice", note="not 皖A-D1234, but 皖AD12345")
+    before = st.audit_log()
+    for junk in ("OPEN", "12", '"', "12345"):        # not a stored plate: must not falsify the audit trail
+        st.erase_plate(junk, "mallory")
+    assert [a for a in st.audit_log() if a["action"] != "erase_plate"] == before
+    st.erase_plate("皖AD1234", "dpo")
+    ev = st.get_event(e)
+    assert ev["plate"] == "皖AD12345" and ev["model_b"] is None and ev["note"] == "not [erased], but 皖AD12345"
+    assert st.allowlist()[0]["label"] == "second car of [erased]"
+    assert {a["detail"].get("plate") for a in st.audit_log() if a["action"] != "erase_plate"} == {"皖AD12345"}
+
+
+def test_allowlist_dates():
+    st = Store(":memory:")
+    day = datetime.now(timezone.utc).strftime("%Y%m%d")
+    st.upsert_plate("皖A12345", "admin", valid_until=day)     # compact ISO date: valid all day
+    assert st.active_plates() == {"皖A12345"}
+    for bad in ("0001-01-01T00:00+05:00", "31.12.2026", "soon"):
+        with pytest.raises(ValueError):
+            st.upsert_plate("皖A12345", "admin", valid_until=bad)
+
+
+def test_audit_retention():
+    st = Store(":memory:")
+    st.upsert_plate("皖A12345", "admin")
+    st._conn.execute("UPDATE audit SET ts = '2000-01-01T00:00:00+00:00'")
+    st.purge(30)
+    assert len(st.audit_log()) == 1
+    st.purge(30, audit_days=365)
+    assert st.audit_log() == []
+
+
+# ---------------------------------------------------------------- accounts and limits
+def test_login_hashes_and_locks():
+    from src.auth import LOCK_SECONDS, MAX_FAILURES, Login, make_entry, parse_users
+
+    now = [0.0]
+    entry = make_entry("alice", "correct horse")
+    assert "correct" not in entry
+    login = Login(parse_users(entry), clock=lambda: now[0])
+    assert login.check("alice", "correct horse") and not login.check("bob", "correct horse")
+    for _ in range(MAX_FAILURES):
+        assert not login.check("alice", "guess")
+    assert not login.check("alice", "correct horse")        # locked
+    now[0] += LOCK_SECONDS + 1
+    assert login.check("alice", "correct horse")
+    with pytest.raises(ValueError):
+        parse_users("alice:plaintext")
+    with pytest.raises(ValueError):
+        make_entry("alice", "short")
+
+
+def test_rate_limiter_is_per_key():
+    from src.auth import RateLimiter
+
+    now = [0.0]
+    rl = RateLimiter(2, clock=lambda: now[0])
+    assert rl.retry_after("a") == rl.retry_after("a") == 0
+    assert 0 < rl.retry_after("a") <= 61 and rl.retry_after("b") == 0
+    now[0] += 60
+    assert rl.retry_after("a") == 0
+
+
+def test_placeholder_key_is_not_a_key(monkeypatch):
+    from src.settings import Settings
+
+    monkeypatch.setenv("PLATE_API_KEYS", "change-me-to-a-long-random-string, real-key")
+    assert Settings().api_keys == ("real-key",)
+
+
 # ---------------------------------------------------------------- active learning
 def test_export_reviews_feeds_training(tmp_path):
     import sys

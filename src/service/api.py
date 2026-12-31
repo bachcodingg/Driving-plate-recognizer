@@ -21,6 +21,7 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, 
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from ..auth import RateLimiter
 from ..engine import ReadEngine
 from ..gate import OPEN, normalize_plate
 from ..imageio import ImageError, decode_image, encode_jpeg
@@ -74,11 +75,45 @@ def create_app(settings: Settings | None = None, engine: ReadEngine | None = Non
     setup_logging()
     s = settings or get_settings()
     state: dict = {}
+    limiter = RateLimiter(s.rate_limit)
+    max_body = int((s.max_frames * s.max_upload_mb + 1) * 2**20)
+
+    def key_error(key: str | None) -> tuple[int, str] | None:
+        if not s.api_keys:
+            return 503, "API keys are not configured (set PLATE_API_KEYS)"
+        # bytes: compare_digest rejects non-ASCII strings, and headers may contain them
+        if not key or not any(hmac.compare_digest(key.encode(), k.encode()) for k in s.api_keys):
+            return 401, "missing or invalid X-API-Key"
+        return None
+
+    def log_path(path: str) -> str:
+        """Plates are personal data and logs have no retention period, so keep them out of the log."""
+        head, sep, rest = path.partition("/v1/plates/") if "/v1/plates/" in path else path.partition("/v1/allowlist/")
+        return f"{head}{sep}*" if rest else path
+
+    def refuse(request: Request) -> JSONResponse | None:
+        """Checks that must run before the body is read, so strangers cannot fill the disk with uploads."""
+        if not request.url.path.startswith("/v1/"):
+            return None
+        key = request.headers.get("X-API-Key")
+        if (err := key_error(key)) is not None:
+            return JSONResponse({"detail": err[1]}, status_code=err[0])
+        if request.method in ("POST", "PUT"):
+            length = request.headers.get("Content-Length", "")
+            if not length.isdigit():
+                return JSONResponse({"detail": "Content-Length required"}, status_code=411)
+            if int(length) > max_body:
+                return JSONResponse({"detail": f"request is larger than {max_body // 2**20} MB"}, status_code=413)
+        if request.method == "POST" and request.url.path == "/v1/reads":
+            if wait := limiter.retry_after(key):
+                return JSONResponse({"detail": f"more than {s.rate_limit} reads per minute"}, status_code=429,
+                                    headers={"Retry-After": str(wait)})
+        return None
 
     def purge_loop(stop: threading.Event) -> None:
         while not stop.wait(3600):
             try:
-                state["store"].purge(s.retention_days)
+                state["store"].purge(s.retention_days, audit_days=s.audit_retention_days)
             except Exception as e:  # keep the loop alive
                 log.error("retention purge failed: %s", e)
 
@@ -89,7 +124,7 @@ def create_app(settings: Settings | None = None, engine: ReadEngine | None = Non
         state["store"] = store or Store(s.db_path)
         state["outputs"] = outputs or Outputs()
         state["sem"] = threading.Semaphore(2)  # at most 2 concurrent inferences per process
-        state["store"].purge(s.retention_days)
+        state["store"].purge(s.retention_days, audit_days=s.audit_retention_days)
         stop = threading.Event()
         threading.Thread(target=purge_loop, args=(stop,), daemon=True).start()
         if not s.api_keys:
@@ -105,19 +140,18 @@ def create_app(settings: Settings | None = None, engine: ReadEngine | None = Non
 
     @app.middleware("http")
     async def access_log(request: Request, call_next):
-        rid = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+        rid = request.headers.get("X-Request-ID", "")[:64] or uuid.uuid4().hex[:12]
         t0 = time.perf_counter()
-        response = await call_next(request)
+        response = refuse(request) or await call_next(request)
         response.headers["X-Request-ID"] = rid
-        log.info("request", extra={"request_id": rid, "path": request.url.path, "status": response.status_code,
+        log.info("request", extra={"request_id": rid, "path": log_path(request.url.path), "status": response.status_code,
                                    "ms": round((time.perf_counter() - t0) * 1000, 1)})
         return response
 
     def auth(x_api_key: str | None = Header(None)) -> None:
-        if not s.api_keys:
-            raise HTTPException(503, "API keys are not configured (set PLATE_API_KEYS)")
-        if not x_api_key or not any(hmac.compare_digest(x_api_key, k) for k in s.api_keys):
-            raise HTTPException(401, "missing or invalid X-API-Key")
+        # already checked in `refuse`; kept so that no route depends on the middleware alone
+        if (err := key_error(x_api_key)) is not None:
+            raise HTTPException(*err)
 
     def actor(x_operator: str | None, body_operator: str | None = None) -> str:
         name = (body_operator or x_operator or "").strip()
@@ -232,6 +266,16 @@ def create_app(settings: Settings | None = None, engine: ReadEngine | None = Non
     def replace_allowlist(body: AllowlistBody, x_operator: str | None = Header(None)):
         plates = {normalize_plate(p) for p in body.plates if normalize_plate(p)}
         return {"count": state["store"].replace_allowlist(plates, actor(x_operator))}
+
+    # ------------------------------------------------------------------ privacy
+    @app.delete("/v1/plates/{plate}", tags=["privacy"], dependencies=v1)
+    def erase_plate(plate: str, include_allowlist: bool = Query(False, description="also remove the registration"),
+                    x_operator: str | None = Header(None)):
+        """Deletion request (GDPR Art. 17): remove every event and crop of this plate and mask it in the audit log."""
+        try:
+            return state["store"].erase_plate(plate, actor(x_operator), include_allowlist)
+        except ValueError as err:
+            raise HTTPException(422, str(err)) from err
 
     # ------------------------------------------------------------------ operations
     @app.get("/v1/stats", tags=["operations"], dependencies=v1)

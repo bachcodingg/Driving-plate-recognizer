@@ -1,6 +1,20 @@
 # From course project to product: a commercial plan for the plate reader
 
-Status: draft, 2026-12-22. Based on the trained models in `weights/` and the measured results in `reports/results/`.
+Status: draft of 2026-12-22. Sections 1 to 4 describe the **course models**, before the product work; the update below comes first. Expansion to other countries: [`expansion_plan.md`](expansion_plan.md).
+
+## Update 2026-12-31: release 1.0.0-rc2
+
+| Topic | 2026-12-22 | Now | Evidence |
+|---|---|---|---|
+| Plates read fully right, hard images | 70.3% (course test set) | 95.1% (product holdout, 7,600 images; a different set) | `reports/results/holdout/summary.json` |
+| Same holdout, course models | 66.1% | 95.1% | `docs/finish_plan.md`, day 2 |
+| Automatic decisions that are correct | 72.9% (course test set) | 99.5% (95% CI 99.3 to 99.6) | `summary.json` |
+| Decided automatically | 96.2%, too many of them wrong | 85.6% | `summary.json` |
+| Green plates | 0% | 96.6% | `summary.json` |
+| System around the model | none | API, console with accounts, review queue, audit log, Docker | `docs/operations.md` |
+| Dataset licence | open | CCPD is MIT; whether that covers trained weights is a question for a lawyer | `docs/review_rounds.md`, R1-J3 |
+
+**Still unproven:** live cameras, regions outside Anhui, reading several frames of a real car, and whether customers will pay. The 95% coverage target is not met.
 
 ---
 
