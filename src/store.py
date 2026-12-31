@@ -13,6 +13,7 @@ import json
 import re
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -99,7 +100,7 @@ class Store:
         self._conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         if self.path != ":memory:":
-            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._use_wal()
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.execute("PRAGMA secure_delete=ON")   # overwrite deleted plates and crops on disk
         try:
@@ -108,6 +109,20 @@ class Store:
         except Exception:
             self._conn.close()
             raise
+
+    def _use_wal(self, patience: float = 10.0) -> None:
+        """Switch to WAL. SQLite does not wait for other processes here, whatever the timeout says, so the
+        API and the console failed now and then when both opened a new database at the same moment."""
+        end = time.monotonic() + patience
+        while True:
+            try:
+                self._conn.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e) or time.monotonic() > end:
+                    self._conn.close()
+                    raise
+                time.sleep(0.02)
 
     def _migrate(self, c: sqlite3.Connection) -> None:
         """Create the tables, or bring those of an older release up to date. One transaction: after a
