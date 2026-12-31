@@ -82,3 +82,19 @@ def test_decode_batch_methods():
     lp = np.stack([frames_for(path_for("沪B12345"))] * 2)
     for method in ("greedy", "beam"):
         assert [d.text for d in decode_batch(lp, method)] == ["沪B12345"] * 2
+
+
+def test_beam_reads_the_german_gap():
+    from src.countries import DE
+
+    def lp_for(text, p=0.9):
+        path = [c for ch in text for c in (DE.char_to_id[ch], BLANK)] + [BLANK] * 4
+        lp = np.full((len(path), DE.num_classes), (1 - p) / (DE.num_classes - 1))
+        lp[np.arange(len(path)), path] = p
+        return lp
+
+    for text in ("B-AB1234", "BA-B123", "TÖL-A1H"):
+        out = beam_decode(np.log(lp_for(text)), profile=DE)
+        assert out.text == text and len(out.char_probs) == len(text)      # the gap has its own confidence
+    # a missing gap is no valid plate: greedy fallback, and the gate sends it to review
+    assert not DE.valid(beam_decode(np.log(lp_for("BAB123", 0.9999)), profile=DE).text)

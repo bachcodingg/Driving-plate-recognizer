@@ -14,8 +14,8 @@ import torch
 from torch.utils.data import Dataset
 from tqdm import tqdm
 
+from ..countries import get_profile
 from . import augment
-from .charset import encode
 from .warp import corners_from_row, normalize_corners, padded_warp, warp_plate
 
 CACHE_SIZE = (64, 208)   # padded crop stored in the cache (H, W)
@@ -134,6 +134,7 @@ class PlateDataset(Dataset):
         self.seed = cfg["seed"]
         self.epoch = 0
         self.pred_corners = corners
+        self.encode = get_profile(cfg.get("country")).encode
         self.cache = None
         cache_path = Path(cfg["paths"]["cache_dir"]) / f"{split}_crops.npz"
         if use_cache and corners is None and cache_path.exists():
@@ -164,7 +165,7 @@ class PlateDataset(Dataset):
     def __getitem__(self, i: int):
         text = self.df.iloc[i]["text"]
         x = to_tensor(self.crop(i), self.mean, self.std)
-        return x, torch.tensor(encode(text), dtype=torch.long), text
+        return x, torch.tensor(self.encode(text), dtype=torch.long), text
 
 
 def collate_plates(batch):

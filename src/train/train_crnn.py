@@ -16,6 +16,7 @@ from torch import nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
+from ..countries import DEFAULT, CountryProfile, get_profile
 from ..data.dataset import PlateDataset, collate_plates
 from ..models.crnn import build_recognizer
 from ..models.decode import decode_batch
@@ -34,7 +35,7 @@ def compute_loss(model, x, y, lengths, head: str, ctc: nn.CTCLoss, ce: nn.NLLLos
 
 
 @torch.no_grad()
-def evaluate(model, loader, dev, head: str, method: str = "greedy") -> dict:
+def evaluate(model, loader, dev, head: str, method: str = "greedy", profile: CountryProfile = DEFAULT) -> dict:
     model.eval()
     ctc, ce = nn.CTCLoss(blank=0, zero_infinity=True), nn.NLLLoss()
     correct, total, loss = 0, 0, 0.0
@@ -42,7 +43,7 @@ def evaluate(model, loader, dev, head: str, method: str = "greedy") -> dict:
         x, y = x.to(dev), y.to(dev)
         l, lp = compute_loss(model, x, y, lengths, head, ctc, ce)
         loss += l.item() * len(x)
-        decoded = decode_batch(lp.float().cpu().numpy(), "multihead" if head == "multihead" else method)
+        decoded = decode_batch(lp.float().cpu().numpy(), "multihead" if head == "multihead" else method, profile=profile)
         correct += sum(d.text == t for d, t in zip(decoded, texts))
         total += len(x)
     return {"loss": loss / total, "plate_acc": correct / total}
@@ -88,7 +89,7 @@ def train(cfg: dict) -> str:
             sched.step()
             running += loss.item() * len(x)
             n += len(x)
-        val = evaluate(model, val_dl, dev, rc["head"])
+        val = evaluate(model, val_dl, dev, rc["head"], profile=get_profile(cfg.get("country")))
         improved = stopper.step((val["plate_acc"], -val["loss"]))
         log.log(epoch=epoch, train_loss=running / max(n, 1), val_loss=val["loss"], val_plate_acc=val["plate_acc"],
                 lr=sched.get_last_lr()[0], seconds=time.time() - t0)
