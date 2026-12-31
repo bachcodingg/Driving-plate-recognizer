@@ -46,15 +46,30 @@ def warp_two_rows(image: np.ndarray, corners: np.ndarray, size: tuple[int, int] 
     return np.hstack([both[:h], cv2.resize(both[h:], (w - w // 2, h))])
 
 
+def quad_aspect(corners: np.ndarray) -> float:
+    c = np.asarray(corners, dtype=float)
+    width = np.linalg.norm(c[1] - c[0]) + np.linalg.norm(c[2] - c[3])
+    height = np.linalg.norm(c[3] - c[0]) + np.linalg.norm(c[2] - c[1])
+    return width / max(height, 1e-6)
+
+
 def crop_for_reading(image: np.ndarray, corners: np.ndarray, size: tuple[int, int],
                      profile: CountryProfile) -> np.ndarray:
     """The crop the recognizer sees, in training and at the gate: one line of text. The shape of the
     quadrilateral tells whether the plate has one row or two."""
-    c = np.asarray(corners, dtype=float)
-    width = np.linalg.norm(c[1] - c[0]) + np.linalg.norm(c[2] - c[3])
-    height = np.linalg.norm(c[3] - c[0]) + np.linalg.norm(c[2] - c[1])
-    two_rows = profile.layout_for(width / max(height, 1e-6)).rows == 2
+    two_rows = profile.layout_for(quad_aspect(corners)).rows == 2
     return (warp_two_rows if two_rows else warp_plate)(image, corners, size)
+
+
+def crops_for_reading(image: np.ndarray, corners: np.ndarray, size: tuple[int, int],
+                      profile: CountryProfile) -> list[np.ndarray]:
+    """Like crop_for_reading, but both cuts if the shape does not settle it: from the side, a one-row plate
+    looks as short as a two-row plate. The reader then keeps the more confident of the two reads."""
+    rows = {x.rows for x in profile.layouts}
+    aspect = quad_aspect(corners)
+    if rows == {1, 2} and 1.4 < aspect < 3.6:
+        return [warp_plate(image, corners, size), warp_two_rows(image, corners, size)]
+    return [crop_for_reading(image, corners, size, profile)]
 
 
 def expand_quad(corners: np.ndarray, margin: float) -> np.ndarray:

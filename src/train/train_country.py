@@ -4,7 +4,8 @@
 
 Every batch is new: a random valid plate is drawn, worn, photographed at a random size and angle, and cut
 out with the small errors a plate finder makes. The network starts from the Chinese release (trained on real
-photos), except for the last layer, whose classes are the country's characters.
+photos), except for the last layer, whose classes are the country's characters. After a crash the same
+command continues from the last evaluation.
 
 The checkpoint is chosen on synthetic plates the training never saw (another seed). That number only shows
 that training worked; how well real plates are read is measured by src/eval/real_plates.py.
@@ -25,10 +26,10 @@ from ..countries import CountryProfile, get_profile
 from ..data.augment import motion_blur
 from ..data.dataset import collate_plates, to_tensor
 from ..data.plate_generator import default_fonts, random_plate, wear
-from ..data.warp import crop_for_reading
+from ..data.warp import warp_plate, warp_two_rows
 from ..models.crnn import build_recognizer
 from ..utils.config import REPO_ROOT, JsonlLogger, load_config, new_run_dir, set_seed
-from .common import device, save_checkpoint
+from .common import From, Resume, device, save_checkpoint
 from .train_crnn import compute_loss, evaluate
 
 VAL_SEED = 10**6
@@ -37,10 +38,14 @@ VAL_SEED = 10**6
 def photograph(plate: np.ndarray, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
     """A close-up of the plate as a camera would see it. Returns the image and the corners a plate finder
     would report, i.e. slightly wrong ones."""
+    if rng.random() < 0.6:
+        plate, frame = in_holder(plate, rng)
+    else:
+        frame = np.zeros(4)
     ph, pw = plate.shape[:2]
     width = float(np.exp(rng.uniform(np.log(55), np.log(330))))          # plate width in the photo, in pixels
     scale = width / pw * (1.35 if ph / pw > 0.4 else 1.0)                # two-row plates are narrower
-    w, h = max(24, int(pw * scale)), max(8, int(ph * scale))
+    w, h = max(24, int(pw * scale * rng.uniform(0.55, 1.0) ** 0.5)), max(8, int(ph * scale))   # also from the side
     small = cv2.resize(plate, (w, h), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
     pad = max(6, int(0.25 * h))
     W, H = w + 2 * pad, h + 2 * pad
@@ -64,7 +69,32 @@ def photograph(plate: np.ndarray, rng: np.random.Generator) -> tuple[np.ndarray,
     img = (np.clip(img, 0, 1) * 255).astype(np.uint8)
     if rng.random() < 0.6:
         img = cv2.imdecode(cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, int(rng.integers(25, 90))])[1], 1)
-    return img, (true + rng.normal(0, 0.035, (4, 2)) * h).astype(np.float32)
+    # the finder reports the plate, or the holder, or something in between, and sometimes leans to one side
+    l, t, r, b = frame * rng.random(4)
+    flat = np.array([[l * w, t * h], [w - r * w, t * h], [w - r * w, h - b * h], [l * w, h - b * h]], np.float32)
+    found = cv2.perspectiveTransform(flat[None], m)[0] + rng.normal(0, 0.035, (4, 2)) * h
+    found[:2, 0] += rng.normal(0, 0.1) * h
+    return img, found.astype(np.float32)
+
+
+def in_holder(plate: np.ndarray, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
+    """The plate in its dark holder, often with a line of small print. Also the holder's share of the new
+    picture on the left, top, right and bottom."""
+    ph, pw = plate.shape[:2]
+    l, t, r = (int(v * ph) for v in rng.uniform(0.02, 0.12, 3))
+    b = int(rng.uniform(0.03, 0.24) * ph)
+    out = np.full((ph + t + b, pw + l + r, 3), int(rng.integers(8, 70)), np.uint8)
+    out[t:t + ph, l:l + pw] = plate
+    if b > 0.12 * ph and rng.random() < 0.7:                             # the garage's name
+        x, end = l + int(rng.uniform(0, 0.5) * pw), l + int(rng.uniform(0.6, 1) * pw)
+        shade = int(rng.integers(120, 240))
+        while x < end:
+            step = int(rng.integers(2, 6))
+            top = t + ph + int(b * rng.uniform(0.2, 0.4))
+            out[top:t + ph + int(b * 0.8), x:x + step] = shade
+            x += step + int(rng.integers(1, 5))
+    H, W = out.shape[:2]
+    return out, np.array([l / W, t / H, r / W, b / H])
 
 
 class SyntheticPlates(Dataset):
@@ -81,9 +111,10 @@ class SyntheticPlates(Dataset):
 
     def crop(self, i: int) -> tuple[np.ndarray, str]:
         rng = np.random.default_rng((self.seed, i))
-        key, _, _, plate = random_plate(self.profile, self.fonts, rng)
+        key, layout, _, plate = random_plate(self.profile, self.fonts, rng)
         img, corners = photograph(wear(plate, rng), rng)
-        return crop_for_reading(img, corners, self.size, self.profile), key.rpartition(":")[2]
+        warp = warp_two_rows if layout.rows == 2 else warp_plate
+        return warp(img, corners, self.size), key.rpartition(":")[2]
 
     def __getitem__(self, i: int):
         crop, text = self.crop(i)
@@ -95,13 +126,18 @@ def _one_thread(_):
     torch.set_num_threads(1)
 
 
-def start_from_china(model: nn.Module, path: Path) -> None:
-    state = torch.load(path, map_location="cpu", weights_only=True)["state_dict"]
+def start_from(model: nn.Module, path: Path, country: str) -> None:
+    """Start from a trained recognizer. The last layer is only kept if it was trained for the same country."""
+    ckpt = torch.load(path, map_location="cpu", weights_only=True)
+    state = ckpt["state_dict"]
+    if get_profile(ckpt.get("config", {}).get("country")).code == country:
+        model.load_state_dict(state)
+        return
     model.load_state_dict({k: v for k, v in state.items() if not k.startswith("fc.")}, strict=False)
 
 
 def train(country: str, out: Path, steps: int, batch: int, lr: float, workers: int, eval_every: int = 1000,
-          init: Path | None = REPO_ROOT / "weights" / "cn" / "crnn.pt") -> dict:
+          init: Path | None = REPO_ROOT / "weights" / "cn" / "crnn.pt", seed: int = 42) -> dict:
     profile = get_profile(country)
     cfg = load_config(REPO_ROOT / "config.yaml", [f"country={profile.code}"])
     cfg["crnn"].pop("plate_lengths", None)
@@ -111,18 +147,24 @@ def train(country: str, out: Path, steps: int, batch: int, lr: float, workers: i
     log = JsonlLogger(new_run_dir(cfg, f"crnn-{profile.code}") / "log.jsonl")
     kw = dict(batch_size=batch, collate_fn=collate_plates, num_workers=workers, worker_init_fn=_one_thread,
               pin_memory=dev.type == "cuda")
-    loader = DataLoader(SyntheticPlates(cfg, profile, steps * batch, cfg["seed"]), **kw)
     val = list(DataLoader(SyntheticPlates(cfg, profile, 1500, VAL_SEED), **kw))
     model = build_recognizer(cfg)
     if init is not None:
-        start_from_china(model, init)
+        start_from(model, init, profile.code)
     model.to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.1)
     scaler = torch.amp.GradScaler("cuda", enabled=dev.type == "cuda")
     ctc, ce = nn.CTCLoss(blank=0, zero_infinity=True), nn.NLLLoss()
-    best, running, t0 = {"plate_acc": -1.0}, 0.0, time.time()
-    for step, (x, y, lengths, _) in enumerate(loader, 1):
+    resume = Resume(out / "resume.pt", {"steps": steps, "batch": batch, "lr": lr, "seed": seed}, model=model, opt=opt,
+                    sched=sched, scaler=scaler)
+    first, best = resume.load()
+    best = best or {"plate_acc": -1.0}
+    if first:
+        print(f"continuing after step {first}", flush=True)
+    loader = DataLoader(From(SyntheticPlates(cfg, profile, steps * batch, seed), first * batch), **kw)
+    running, t0 = 0.0, time.time()
+    for step, (x, y, lengths, _) in enumerate(loader, first + 1):
         model.train()
         with torch.autocast(dev.type, enabled=dev.type == "cuda"):
             loss, _ = compute_loss(model, x.to(dev, non_blocking=True), y.to(dev), lengths, "ctc", ctc, ce)
@@ -143,6 +185,8 @@ def train(country: str, out: Path, steps: int, batch: int, lr: float, workers: i
             if res["plate_acc"] > best["plate_acc"]:
                 best = res | {"step": step}
                 save_checkpoint(out / "crnn.pt", model, cfg, val=best)
+            resume.save(step, best)
+    resume.done()
     return best
 
 
@@ -155,8 +199,10 @@ def main() -> None:
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--eval-every", type=int, default=1000)
+    ap.add_argument("--init", type=Path, default=REPO_ROOT / "weights" / "cn" / "crnn.pt", help="weights to start from")
+    ap.add_argument("--seed", type=int, default=42, help="another seed draws other plates")
     a = ap.parse_args()
-    print(train(a.country, a.out, a.steps, a.batch, a.lr, a.workers, a.eval_every))
+    print(train(a.country, a.out, a.steps, a.batch, a.lr, a.workers, a.eval_every, a.init, a.seed))
 
 
 if __name__ == "__main__":

@@ -85,10 +85,11 @@ def draw_plate(profile: CountryProfile, key: str, layout: Layout, style: Style, 
     left = int(8 * PX_PER_MM)
     if german:                                             # blue band with the country letter
         band = int(43 * PX_PER_MM)
-        d.rectangle((0, 0, band, H), fill=(0, 51, 153))
+        low = H if layout.rows == 1 else int(H * 0.44)     # two rows: only a small box beside the town code
+        d.rectangle((0, 0, band, low), fill=(0, 51, 153))
         letter = _glyph(fonts[0], "D", band // 3, band // 2)
-        img.paste((255, 255, 255), (band // 3, int(H * 0.93) - band // 2), Image.fromarray(letter))
-        ring = (band / 2, min(band * 0.75, H * 0.3), band * 0.3)
+        img.paste((255, 255, 255), (band // 3, int(low * 0.93) - band // 2), Image.fromarray(letter))
+        ring = (band / 2, min(band * 0.75, low * 0.3), band * 0.3)
         for k in range(12):
             t = k * np.pi / 6
             x, y = ring[0] + ring[2] * np.sin(t), ring[1] + ring[2] * np.cos(t)
@@ -107,10 +108,11 @@ def draw_plate(profile: CountryProfile, key: str, layout: Layout, style: Style, 
     front = rng.random() < 0.3                             # a front plate has the state seal only
     for r, text in enumerate(rows):
         ch = int(75 * PX_PER_MM) if german else int(row_h * 0.86)
-        cw = min((W - left - 6 * PX_PER_MM) / sum(small.get(c, 1.0) for c in text), ch * (0.71 if german else 0.62))
+        margin = left if not german or r == 0 else int(8 * PX_PER_MM)
+        cw = min((W - margin - 6 * PX_PER_MM) / sum(small.get(c, 1.0) for c in text), ch * (0.71 if german else 0.62))
         font = fonts[-1] if cw < 0.62 * ch else fonts[0]
-        slack = W - left - 6 * PX_PER_MM - cw * sum(small.get(c, 1.0) for c in text)
-        x = left + slack * (rng.uniform(0.2, 0.8) if german else 0.5)
+        slack = W - margin - 6 * PX_PER_MM - cw * sum(small.get(c, 1.0) for c in text)
+        x = margin + slack * (rng.uniform(0.2, 0.8) if german else 0.5)
         y = int(top + r * row_h + (row_h - ch) / 2)
         if german and layout.rows == 2 and r == 0:         # the seals follow the town code
             _seals(d, x + cw * (len(text) + 0.6), y + ch / 2, ch, cw, rng, front)
