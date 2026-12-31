@@ -36,6 +36,14 @@ def warp_plate(image: np.ndarray, corners: np.ndarray, size: tuple[int, int] = (
     return cv2.warpPerspective(image, m, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
 
+def warp_two_rows(image: np.ndarray, corners: np.ndarray, size: tuple[int, int] = (CROP_H, CROP_W)) -> np.ndarray:
+    """Warp a two-row plate and put the lower row to the right of the upper one, so the recognizer
+    reads every plate as one line. The rows are cut at half height."""
+    h, w = size
+    both = warp_plate(image, corners, (2 * h, w // 2))
+    return np.hstack([both[:h], cv2.resize(both[h:], (w - w // 2, h))])
+
+
 def expand_quad(corners: np.ndarray, margin: float) -> np.ndarray:
     """Grow a quad around its centre by `margin` of its width/height on each side."""
     c = np.asarray(corners, dtype=np.float32)

@@ -51,6 +51,7 @@ class OnnxNets:
 def export(weights_dir: Path, cfg: dict) -> list[Path]:
     import torch
 
+    from .countries import get_profile
     from .pipeline import load_locnet, load_recognizer
 
     out = []
@@ -60,7 +61,7 @@ def export(weights_dir: Path, cfg: dict) -> list[Path]:
     if (weights_dir / "locnet.pt").exists():
         jobs.append(("locnet", load_locnet(weights_dir / "locnet.pt"), torch.randn(1, 3, h, w), "image"))
     if (weights_dir / "crnn.pt").exists():
-        jobs.append(("crnn", load_recognizer(weights_dir / "crnn.pt")[0], torch.randn(1, 3, ch, cw), "crop"))
+        jobs.append(("crnn", load_recognizer(weights_dir / "crnn.pt", profile=get_profile(cfg.get("country")))[0], torch.randn(1, 3, ch, cw), "crop"))
     for name, model, dummy, in_name in jobs:
         path = weights_dir / f"{name}.onnx"
         torch.onnx.export(model, dummy, str(path), input_names=[in_name], output_names=["out"],
@@ -87,7 +88,7 @@ def main() -> None:
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("step", choices=["export"])
-    ap.add_argument("--weights", type=Path, default=REPO_ROOT / "weights")
+    ap.add_argument("--weights", type=Path, default=REPO_ROOT / "weights" / "cn")
     a = ap.parse_args()
     export(a.weights, load_config(REPO_ROOT / "config.yaml"))
 

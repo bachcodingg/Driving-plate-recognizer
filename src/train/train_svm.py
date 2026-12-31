@@ -4,7 +4,7 @@
 
 Grid: C x gamma from config, each classifier (province / letter / alnum) tuned on its own
 validation character accuracy. Writes the C x gamma heatmaps and the segmentation fallback
-rate to the run folder; the best model goes to weights/hog_svm.joblib.
+rate to the run folder; the best model goes to weights/cn/hog_svm.joblib.
 """
 from __future__ import annotations
 

@@ -2,6 +2,7 @@
 # Every training run copies this file (plus the git hash) into its run folder.
 
 seed: 42
+country: cn          # plates to train for and read: cn | de | vn | us (src/countries/)
 
 paths:
   ccpd_root: data/CCPD2019          # extracted CCPD2019 archive (contains ccpd_base/, splits/, ...)
@@ -9,7 +10,7 @@ paths:
   splits_dir: data/splits           # frozen CSVs, committed to git
   cache_dir: data/cache             # warped-crop cache (not committed)
   runs_dir: runs                    # one sub-folder per training run
-  weights_dir: weights              # final weights used by evaluation and the GUI
+  weights_dir: weights/cn           # final weights used by evaluation and the GUI
   figures_dir: reports/figures
   font: app/fonts/NotoSansSC-Regular.otf
 

@@ -1,7 +1,7 @@
 """Model release manifest: which weight files make up a release, their SHA-256, and its metrics.
 
 Loading a checkpoint or a joblib file can run code if the file was tampered with (pickle). Before
-the reader loads anything it checks every file against weights/manifest.json, so a swapped or
+the reader loads anything it checks every file against the manifest.json next to it, so a swapped or
 corrupted file is refused instead of executed. Build the manifest with scripts/make_manifest.py.
 """
 from __future__ import annotations
@@ -27,10 +27,11 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def build(weights_dir: Path, version: str, metrics: dict | None = None, notes: str = "") -> dict:
+def build(weights_dir: Path, version: str, metrics: dict | None = None, notes: str = "",
+          country: str = "cn") -> dict:
     files = {name: {"sha256": sha256(weights_dir / name), "bytes": (weights_dir / name).stat().st_size}
              for name in MODEL_FILES if (weights_dir / name).exists()}
-    return {"version": version, "files": files, "metrics": metrics or {}, "notes": notes}
+    return {"version": version, "country": country, "files": files, "metrics": metrics or {}, "notes": notes}
 
 
 def load(weights_dir: Path) -> dict | None:
@@ -45,7 +46,8 @@ def verify(weights_dir: Path, required: bool = True) -> dict | None:
     m = load(weights_dir)
     if m is None:
         if required:
-            raise ManifestError(f"{weights_dir / MANIFEST} not found: run scripts/make_manifest.py "
+            raise ManifestError(f"{weights_dir / MANIFEST} not found: this country has no release yet, or run "
+                                "scripts/make_manifest.py "
                                 "or set PLATE_VERIFY_WEIGHTS=0 for development")
         return None
     for name in MODEL_FILES:

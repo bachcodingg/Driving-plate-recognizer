@@ -1,7 +1,7 @@
 """Release evaluation: calibrate the accept threshold, then measure the release on the holdout.
 
     python -m src.eval.release calibrate --weights build/release [--target 0.995] [--loc-zoom 3] [--device cuda]
-    python -m src.eval.release holdout   --weights build/release --baseline weights [--device cuda]
+    python -m src.eval.release holdout   --weights build/release --baseline weights/cn [--device cuda]
     python -m src.eval.release latency   --weights build/release
 
 calibrate  runs the full product path (LocNet -> warp -> CRNN with test-time augmentation -> plate

@@ -1,5 +1,6 @@
 {
   "version": "1.0.0-rc2",
+  "country": "cn",
   "files": {
     "locnet.pt": {
       "sha256": "4fa4e1ed0444d615b966058705a4c9f9659889ce2884f330d8e429f13455c98c",
