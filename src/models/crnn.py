@@ -5,7 +5,7 @@ CNN: 4 conv blocks (64, 128, 256, 256 channels, BatchNorm, ReLU). The first two 
 height and width, the last two halve height only, so width stays ~40 time steps.
 A final (3, 1) max-pool collapses the remaining height to 1.
 Sequence: 2-layer BiLSTM, 128 hidden units per direction (or a conv-only ablation).
-Head: Linear to NUM_CLASSES (67 symbols + CTC blank at index 0), trained with nn.CTCLoss.
+Head: Linear to the country's characters + CTC blank at index 0 (China: 67 + 1), trained with nn.CTCLoss.
 
 `MultiHeadRecognizer` is the fallback / ablation: same CNN, 7 parallel softmax heads.
 
@@ -16,6 +16,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
+from ..countries import get_profile
 from ..data.charset import NUM_CLASSES, PLATE_LEN
 
 
@@ -90,7 +91,7 @@ def build_recognizer(cfg: dict) -> nn.Module:
     c = cfg["crnn"]
     if c["head"] == "multihead":
         return MultiHeadRecognizer()
-    return CRNN(hidden=c["lstm_hidden"], use_lstm=c["use_lstm"])
+    return CRNN(get_profile(cfg.get("country")).num_classes, hidden=c["lstm_hidden"], use_lstm=c["use_lstm"])
 
 
 def count_parameters(model: nn.Module) -> int:

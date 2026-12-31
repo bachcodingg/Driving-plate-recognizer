@@ -17,7 +17,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .gate import REVIEW, GateDecision, decide, normalize_plate, plausible_quad, valid_format
+from .countries import DEFAULT, GAP, CountryProfile, get_profile
+from .gate import REVIEW, GateDecision, decide, plausible_quad
 from .pipeline import PlateReader, Reading
 from .utils.config import load_config
 
@@ -56,6 +57,7 @@ class ReadResult:
     model_version: str
     threshold: float | None
     warnings: list[str] = field(default_factory=list)
+    country: str = DEFAULT.code
 
     @property
     def models_agree(self) -> bool | None:
@@ -66,6 +68,8 @@ class ReadResult:
     def to_dict(self) -> dict:
         return {
             "plate": self.plate,
+            "country": self.country,
+            "region": get_profile(self.country).region(self.plate),
             "confidence": round(self.confidence, 4),
             "accepted": self.accept,
             "decision": self.decision.action,
@@ -92,6 +96,8 @@ def vote(frames: list[FrameRead]) -> tuple[str, float, list[float], int]:
     read adds its per-character confidence to its character. Plate confidence = the smallest
     per-position vote share times the best confidence among frames that read exactly the result,
     so a plate is only confident when the frames agree at every position.
+    Where the plate has a gap, frames vote on the gap first: mixing B-AB123 and BA-B123 position by
+    position would invent a third plate. A lost vote on the gap lowers the confidence.
     Returns (text, confidence, per-position shares, number of frames that read exactly the text).
     """
     voters = [f for f in frames if f.valid and f.text]
@@ -106,6 +112,12 @@ def vote(frames: list[FrameRead]) -> tuple[str, float, list[float], int]:
         by_len[len(f.text)] += f.confidence
     length = by_len.most_common(1)[0][0]
     voters = [f for f in voters if len(f.text) == length]
+    by_gap: Counter = Counter()
+    for f in voters:
+        by_gap[f.text.find(GAP)] += f.confidence
+    gap, mass = by_gap.most_common(1)[0]
+    gap_share = mass / sum(by_gap.values()) if len(by_gap) > 1 else 1.0
+    voters = [f for f in voters if f.text.find(GAP) == gap]
     chars, shares = [], []
     for p in range(length):
         score: dict[str, float] = defaultdict(float)
@@ -118,18 +130,19 @@ def vote(frames: list[FrameRead]) -> tuple[str, float, list[float], int]:
     text = "".join(chars)
     exact = [f for f in voters if f.text == text]
     base = max((f.confidence for f in exact), default=float(np.mean([f.confidence for f in voters])))
-    return text, min(shares) * base, shares, len(exact)
+    return text, min(*shares, gap_share) * base, shares, len(exact)
 
 
 class ReadEngine:
     def __init__(self, config_path: Path, weights_dir: Path, verify: bool = False, threads: int = 0,
-                 device: str = "cpu", backend: str = "torch"):
+                 device: str = "cpu", backend: str = "torch", country: str | CountryProfile | None = None):
         if threads:
             import torch
             torch.set_num_threads(threads)
         self.cfg = load_config(config_path)
+        self.profile = get_profile(country)
         self.reader = PlateReader(self.cfg, weights_dir, device=device, verify=verify, backend=backend,
-                                  threads=threads)
+                                  threads=threads, profile=self.profile)
         self.weights_dir = Path(weights_dir)
         cal = self.weights_dir / "calibration.json"
         self.calibration = json.loads(cal.read_text(encoding="utf-8")) if cal.exists() else {}
@@ -158,7 +171,7 @@ class ReadEngine:
             loc_ms += (time.perf_counter() - t0) * 1000
         if corners is None:
             return FrameRead("", 0.0, [], False, False, "no plate found", None, None, loc_ms, 0.0)
-        ok, why = plausible_quad(corners, image.shape)
+        ok, why = plausible_quad(corners, image.shape, self.profile)
         crop = r.warp(image, corners)
         t0 = time.perf_counter()
         readings: dict[str, Reading] = {}
@@ -168,9 +181,9 @@ class ReadEngine:
             readings["svm"] = r.read_svm(crop)
         primary = readings.get("crnn") or readings.get("svm")
         rec_ms = (time.perf_counter() - t0) * 1000 if "crnn" not in readings else readings["crnn"].ms
-        text = normalize_plate(primary.text) if primary else ""
+        text = self.profile.normalize(primary.text) if primary else ""
         return FrameRead(text, primary.confidence if primary else 0.0, list(primary.char_conf) if primary else [],
-                         valid_format(text), ok, why, corners, crop, loc_ms, rec_ms,
+                         self.profile.valid(text), ok, why, corners, crop, loc_ms, rec_ms,
                          readings["svm"].text if "svm" in readings else "", readings)
 
     def _read_crnn(self, image, corners, crop, decoding, tta) -> Reading:
@@ -183,11 +196,12 @@ class ReadEngine:
         crops = [crop] + [r.warp(image, q) for q in _jitter_quads(corners)]
         lp = r.crnn_log_probs(crops)
         decoded = decode_batch(lp, "multihead" if r.crnn_head == "multihead" else decoding, r.beam_width,
-                               r.plate_lengths)
-        frames = [FrameRead(normalize_plate(d.text), d.confidence, list(d.char_probs), valid_format(normalize_plate(d.text)),
+                               r.plate_lengths, self.profile)
+        norm = self.profile.normalize
+        frames = [FrameRead(norm(d.text), d.confidence, list(d.char_probs), self.profile.valid(d.text),
                             True, "", None, None, 0, 0) for d in decoded]
         text, conf, _, _ = vote(frames)
-        same = [d for d in decoded if normalize_plate(d.text) == text]
+        same = [d for d in decoded if norm(d.text) == text]
         char_conf = list(same[0].char_probs) if same else list(decoded[0].char_probs)
         ms = (time.perf_counter() - t0) * 1000
         return Reading("crnn", text, char_conf, conf, ms, None, {"tta_views": len(crops)})
@@ -212,9 +226,10 @@ class ReadEngine:
         if best is None or best.corners is None:
             dec = GateDecision(REVIEW, "No plate found", "")
         else:
-            dec = decide(text, accept, allowlist, plausible)
+            dec = decide(text, accept, allowlist, plausible, self.profile)
         total = (time.perf_counter() - t0) * 1000
-        return ReadResult(text, conf, accept, dec, frames, best, n_exact, total, self.version, threshold, warnings)
+        return ReadResult(text, conf, accept, dec, frames, best, n_exact, total, self.version, threshold, warnings,
+                          self.profile.code)
 
 
 def _jitter_quads(corners: np.ndarray) -> list[np.ndarray]:

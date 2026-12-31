@@ -22,7 +22,8 @@ The full plan (targets, experiments E1 to E9, roles, timeline) is in [`docs/proj
 config.yaml            paths, seeds, hyperparameters, targets (single source of truth)
 Makefile               make split / train-loc / train-crnn / train-svm / eval-val / eval-test / app ...
 data/splits/           frozen train.csv val.csv test.csv ood.csv (committed; images are not)
-src/data/              charset, ccpd_parser, split, warp, augment, dataset, eda, synthetic
+src/countries/         one profile per country: characters, formats, sizes, colours, plate key (cn, de, vn, us)
+src/data/              charset, ccpd_parser, split, warp, augment, dataset, eda, synthetic, plate_generator
 src/models/            locnet, hsv_localizer, crnn, decode, segment, hog_svm
 src/train/             train_loc, train_crnn, train_svm, cache
 src/eval/              metrics, stats, evaluate (E1-E4, E6-E9), ablations (E5), figures
@@ -69,13 +70,13 @@ Check CCPD's licence before putting any sample image in the repo, the GUI or the
 | Ablations (E5) | `make ablations` | no augmentation, 7-head, conv-only, no PCA; validation only |
 
 Override any setting without editing the config, for example `python -m src.train.train_crnn --set crnn.lr=3e-4 crnn.epochs=20`.
-Each run writes `runs/<name>-<timestamp>/` with its config, git hash, per-epoch log and best checkpoint. The best weights are copied to `weights/`.
+Each run writes `runs/<name>-<timestamp>/` with its config, git hash, per-epoch log and best checkpoint. The best weights are copied to `weights/cn/`.
 On Kaggle or Colab use [`notebooks/train_kaggle.ipynb`](notebooks/train_kaggle.ipynb).
 
 ## Evaluation
 
 ```bash
-make eval-val                  # E1-E4, E6-E8 on val; freezes the accept/review thresholds in weights/thresholds.json
+make eval-val                  # E1-E4, E6-E8 on val; freezes the accept/review thresholds in weights/cn/thresholds.json
 make figures                   # loss curves, results table, confusion matrices, coverage curves, qualitative grid
 make eval-test                 # week 5, ONCE, after every model is frozen
 make eval-ood                  # CCPD-Green (E9)
@@ -99,11 +100,17 @@ make samples     # copy 10 test images into app/samples (after downloading CCPD)
 make app         # streamlit run app/app.py
 ```
 
-The final trained models (`locnet.pt`, `crnn.pt`, `hog_svm.joblib`) and the frozen thresholds are committed in `weights/`, so the app runs right after cloning without retraining. Since release 1.0.0-rc1, `locnet.pt` and `crnn.pt` there are the product models, fine-tuned on hard conditions and green plates (95.1% plate accuracy on the product holdout with release 1.0.0-rc2, see `reports/results/holdout/`). The models behind the course report and its test results are the ones in commit `9f8e043`.
+The final trained models (`locnet.pt`, `crnn.pt`, `hog_svm.joblib`) and the frozen thresholds are committed in `weights/cn/`, so the app runs right after cloning without retraining. Since release 1.0.0-rc1, `locnet.pt` and `crnn.pt` there are the product models, fine-tuned on hard conditions and green plates (95.1% plate accuracy on the product holdout with release 1.0.0-rc2, see `reports/results/holdout/`). The models behind the course report and its test results are the ones in commit `9f8e043`.
 
 The app is an operator console with four tabs. **Read plate** takes an upload, the camera or a sample. It shows a gate decision (open / accept / deny / review), using the sidebar allowlist and a site confidence threshold. **Batch** reads many images and exports CSV. **Event log** keeps the session's reads as text and exports CSV. **Model card** shows measured performance and known limits. The decision rules are in `src/gate.py`. The plan for turning the project into a product is in [`docs/product_plan.md`](docs/product_plan.md).
 
 Upload an image or pick a sample. The app draws the predicted quadrilateral, shows the warped crop, and runs both recognizers. For each one it shows the string, the per-character confidence, the inference time and an **Accept** or **Send to review** badge. A sidebar toggle switches between LocNet and the classical HSV localizer. Images are processed in memory and never stored.
+
+Other countries: the profiles for Germany, Vietnam and the USA are in place, but **only China has a trained release**. `PLATE_COUNTRY` selects the profile. Make synthetic training plates with:
+
+```bash
+python -m src.data.plate_generator --country de --n 1000 --out data/synthetic/de
+```
 
 Docker (CPU): follow [`docs/operations.md`](docs/operations.md) to create an API key and a console account, then open http://localhost:8501. Privacy templates are in [`docs/privacy.md`](docs/privacy.md), the plan for other countries in [`docs/expansion_plan.md`](docs/expansion_plan.md).
 

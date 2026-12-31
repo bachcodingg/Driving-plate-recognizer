@@ -4,7 +4,7 @@
     python -m src.eval.evaluate --split test --open-test-set     # week 5, ONCE, after models are frozen
     python -m src.eval.evaluate --split ood  --open-test-set     # week 5, CCPD-Green (E9)
 
-On val, the accept/review thresholds for E7 are chosen and frozen to weights/thresholds.json.
+On val, the accept/review thresholds for E7 are chosen and frozen to weights/cn/thresholds.json.
 On test/ood they are only applied. Opening the test set leaves a marker file; a second run
 is refused unless --force-reopen is given (and must then be declared in the report).
 """
@@ -192,7 +192,7 @@ def evaluate(cfg: dict, split: str, workers: int = 4, open_test: bool = False, f
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     reader = PlateReader(cfg, device=str(dev))
     if reader.crnn is None and reader.svm is None:
-        raise SystemExit("no recognizer weights found in weights/")
+        raise SystemExit("no recognizer weights found in the weights folder")
     df = read_split(cfg, split)
     if limit:
         df = df.head(limit).reset_index(drop=True)

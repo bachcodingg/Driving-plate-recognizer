@@ -14,8 +14,9 @@ import numpy as np
 import torch
 
 from . import manifest
+from .countries import DEFAULT, CountryProfile, get_profile
 from .data.dataset import to_tensor
-from .data.warp import bbox_from_corners, denormalize_corners, warp_plate
+from .data.warp import bbox_from_corners, crop_for_reading, denormalize_corners
 from .models.crnn import CRNN, MultiHeadRecognizer
 from .models.decode import Decoded, decode_batch
 from .models.hog_svm import HOGSVMRecognizer
@@ -31,19 +32,24 @@ def load_locnet(path: str | Path, device="cpu") -> LocNet:
     return m.to(device).eval()
 
 
-def plate_lengths(path: str | Path) -> tuple[int, ...]:
-    """Plate lengths the recognizer was trained for (course model: 7; product model: 7 and 8)."""
+def plate_lengths(path: str | Path, profile: CountryProfile = DEFAULT) -> tuple[int, ...] | None:
+    """Plate lengths the recognizer was trained for (course model: 7; product model: 7 and 8).
+    None: every format of the country."""
     ckpt = torch.load(path, map_location="cpu", weights_only=True)
-    return tuple(ckpt["config"]["crnn"].get("plate_lengths", [7]))
+    lengths = ckpt["config"]["crnn"].get("plate_lengths", profile.default_lengths)
+    return tuple(lengths) if lengths else None
 
 
-def load_recognizer(path: str | Path, device="cpu") -> tuple[torch.nn.Module, str]:
+def load_recognizer(path: str | Path, device="cpu", profile: CountryProfile = DEFAULT) -> tuple[torch.nn.Module, str]:
     ckpt = torch.load(path, map_location=device, weights_only=True)
+    trained_for = get_profile(ckpt["config"].get("country"))     # checkpoints before profiles are Chinese
+    if trained_for is not profile:
+        raise ValueError(f"{path} reads {trained_for.name} plates, not {profile.name} ones")
     rc = ckpt["config"]["crnn"]
     if rc["head"] == "multihead":
         m: torch.nn.Module = MultiHeadRecognizer()
     else:
-        m = CRNN(hidden=rc["lstm_hidden"], use_lstm=rc["use_lstm"])
+        m = CRNN(profile.num_classes, hidden=rc["lstm_hidden"], use_lstm=rc["use_lstm"])
     m.load_state_dict(ckpt["state_dict"])
     return m.to(device).eval(), rc["head"]
 
@@ -65,21 +71,25 @@ class Reading:
 
 class PlateReader:
     def __init__(self, cfg: dict, weights_dir: str | Path | None = None, device: str = "cpu",
-                 verify: bool = False, backend: str = "torch", threads: int = 0):
+                 verify: bool = False, backend: str = "torch", threads: int = 0, profile: CountryProfile = DEFAULT):
         self.cfg = cfg
+        self.profile = profile
         self.device = torch.device(device)
         wd = Path(weights_dir or cfg["paths"]["weights_dir"])
-        # verify=True (product): refuse weight files that do not match weights/manifest.json
+        # verify=True (product): refuse weight files that do not match their manifest.json
         self.manifest = manifest.verify(wd, required=True) if verify else manifest.load(wd)
+        if self.manifest and get_profile(self.manifest.get("country")) is not profile:
+            raise manifest.ManifestError(f"{wd} holds the release for '{self.manifest.get('country', 'cn')}', "
+                                         f"but this site reads {profile.name} plates (PLATE_COUNTRY={profile.code})")
         self.loc_size = tuple(cfg["preprocess"]["loc_size"])
         self.crop_size = tuple(cfg["preprocess"]["crop_size"])
         self.mean, self.std = cfg["preprocess"]["mean"], cfg["preprocess"]["std"]
         self.beam_width = cfg["crnn"]["beam_width"]
 
         self.locnet = load_locnet(wd / "locnet.pt", self.device) if (wd / "locnet.pt").exists() else None
-        self.crnn, self.crnn_head = (load_recognizer(wd / "crnn.pt", self.device)
+        self.crnn, self.crnn_head = (load_recognizer(wd / "crnn.pt", self.device, profile)
                                      if (wd / "crnn.pt").exists() else (None, "ctc"))
-        self.plate_lengths = plate_lengths(wd / "crnn.pt") if self.crnn is not None else (7,)
+        self.plate_lengths = plate_lengths(wd / "crnn.pt", profile) if self.crnn is not None else None
         self.svm = HOGSVMRecognizer.load(wd / "hog_svm.joblib") if (wd / "hog_svm.joblib").exists() else None
         tpath = wd / "thresholds.json"
         self.thresholds = json.loads(tpath.read_text(encoding="utf-8")) if tpath.exists() else {}
@@ -123,14 +133,14 @@ class PlateReader:
         t0 = time.perf_counter()
         if method == "locnet":
             if self.locnet is None:
-                raise RuntimeError("weights/locnet.pt not found")
+                raise RuntimeError("locnet.pt not found in the weights folder")
             corners = self.localize_locnet(image)
         else:
             corners = localize_hsv(image)
         return corners, (time.perf_counter() - t0) * 1000
 
     def warp(self, image: np.ndarray, corners: np.ndarray) -> np.ndarray:
-        return warp_plate(image, corners, self.crop_size)
+        return crop_for_reading(image, corners, self.crop_size, self.profile)
 
     # ------------------------------------------------------------ recognition
     def _accept(self, model: str, confidence: float) -> bool | None:
@@ -147,17 +157,17 @@ class PlateReader:
 
     def read_crnn(self, crop: np.ndarray, method: str = "beam") -> Reading:
         if self.crnn is None:
-            raise RuntimeError("weights/crnn.pt not found")
+            raise RuntimeError("crnn.pt not found in the weights folder")
         t0 = time.perf_counter()
         lp = self.crnn_log_probs([crop])
         d: Decoded = decode_batch(lp, "multihead" if self.crnn_head == "multihead" else method, self.beam_width,
-                                  self.plate_lengths)[0]
+                                  self.plate_lengths, self.profile)[0]
         ms = (time.perf_counter() - t0) * 1000
         return Reading("crnn", d.text, d.char_probs, d.confidence, ms, self._accept("crnn", d.confidence))
 
     def read_svm(self, crop: np.ndarray) -> Reading:
         if self.svm is None:
-            raise RuntimeError("weights/hog_svm.joblib not found")
+            raise RuntimeError("hog_svm.joblib not found in the weights folder")
         r = self.svm.predict(crop)
         return Reading("svm", r.text, r.char_margins, r.confidence, r.ms, self._accept("svm", r.confidence),
                        {"segmentation_fallback": r.fallback})

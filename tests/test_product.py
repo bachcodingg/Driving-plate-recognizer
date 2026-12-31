@@ -126,8 +126,8 @@ def api(tmp_path_factory):
 
     wd = tmp_path_factory.mktemp("weights")
     for f in ("locnet.pt", "crnn.pt", "thresholds.json"):
-        if (ROOT / "weights" / f).exists():
-            shutil.copy2(ROOT / "weights" / f, wd / f)
+        if (ROOT / "weights" / "cn" / f).exists():
+            shutil.copy2(ROOT / "weights" / "cn" / f, wd / f)
     (wd / manifest.MANIFEST).write_text(json.dumps(manifest.build(wd, "test-1")))
     s = Settings(api_keys=("secret-key",), db_path=Path(":memory:"), weights_dir=wd, tta=False,
                  verify_weights=True)
@@ -168,7 +168,7 @@ def test_api_health_and_auth(api):
 
 
 def test_api_read_review_allowlist_flow(api):
-    if not (ROOT / "weights" / "crnn.pt").exists():
+    if not (ROOT / "weights" / "cn" / "crnn.pt").exists():
         pytest.skip("trained weights not present")
     img = _plate_image()
     r = api.post("/v1/reads", headers=H, files=[("images", ("a.jpg", img, "image/jpeg")),
@@ -380,7 +380,7 @@ def test_loc_cache_matches_direct_decode(tmp_path, monkeypatch):
 
 
 def test_locnet_finetune_resumes_after_crash(tmp_path, monkeypatch):
-    if not (ROOT / "weights" / "locnet.pt").exists():
+    if not (ROOT / "weights" / "cn" / "locnet.pt").exists():
         pytest.skip("trained weights not present")
     import pandas as pd
     import torch
@@ -420,14 +420,14 @@ def test_locnet_finetune_resumes_after_crash(tmp_path, monkeypatch):
 # ---------------------------------------------------------------- ONNX backend
 def test_onnx_backend_matches_torch(tmp_path):
     pytest.importorskip("onnxruntime")
-    if not (ROOT / "weights" / "crnn.pt").exists():
+    if not (ROOT / "weights" / "cn" / "crnn.pt").exists():
         pytest.skip("trained weights not present")
     from src.engine import ReadEngine
     from src.onnx_backend import export
     from src.utils.config import load_config
 
     for f in ("locnet.pt", "crnn.pt", "thresholds.json"):
-        shutil.copy2(ROOT / "weights" / f, tmp_path / f)
+        shutil.copy2(ROOT / "weights" / "cn" / f, tmp_path / f)
     export(tmp_path, load_config(ROOT / "config.yaml"))
     img = decode_image(_plate_image())
     t = ReadEngine(ROOT / "config.yaml", tmp_path, backend="torch").read_frames([img], tta=True, with_model_b=False)
@@ -459,3 +459,70 @@ def test_refine_corners_stays_in_window_and_maps_back():
     assert seen[0][1] == 300 and abs(seen[0][0] / seen[0][1] - 1160 / 720) < 0.01
     out = reader.refine_corners(image, np.array([[300, 500], [400, 500], [400, 530], [300, 530]], np.float32), 3.0)
     assert np.allclose(out.mean(axis=0), [350, 515], atol=1.0)
+
+
+# ---------------------------------------------------------------- country profiles
+def test_vote_never_mixes_two_gaps():
+    a = fr("B-AB123", 0.9, [0.9, 0.9, 0.5, 0.9, 0.9, 0.9, 0.9])
+    b = fr("BA-B123", 0.8, [0.8, 0.6, 0.8, 0.8, 0.8, 0.8, 0.8])
+    text, conf, _, n = vote([a, b])
+    assert text == "B-AB123" and n == 1                                  # position by position: "B--B123"
+    assert conf == pytest.approx(0.9 * 0.9 / 1.7)                        # half the evidence: goes to review
+    assert vote([a, a, fr("B-AB128", 0.4)])[0] == "B-AB123"
+
+
+def test_engine_refuses_weights_of_another_country(tmp_path, monkeypatch):
+    from src.engine import ReadEngine
+    from src.settings import Settings
+
+    (tmp_path / "thresholds.json").write_text("{}")
+    (tmp_path / manifest.MANIFEST).write_text(json.dumps(manifest.build(tmp_path, "t")))
+    assert ReadEngine(ROOT / "config.yaml", tmp_path, verify=True).profile.code == "cn"
+    with pytest.raises(manifest.ManifestError, match="PLATE_COUNTRY=de"):
+        ReadEngine(ROOT / "config.yaml", tmp_path, verify=True, country="de")
+    monkeypatch.setenv("PLATE_COUNTRY", "DE")
+    monkeypatch.delenv("PLATE_WEIGHTS_DIR", raising=False)
+    s = Settings()
+    assert s.country == "de" and s.weights_dir == ROOT / "weights" / "de"
+    with pytest.raises(manifest.ManifestError, match="no release yet"):
+        ReadEngine(s.config_path, s.weights_dir, verify=True, country=s.country)
+    monkeypatch.setenv("PLATE_COUNTRY", "atlantis")
+    with pytest.raises(ValueError, match="unknown country"):
+        Settings()
+
+
+def test_two_row_plate_is_read_as_one_line():
+    from src.countries import CN, VN
+    from src.pipeline import PlateReader
+
+    image = np.zeros((400, 400, 3), np.uint8)
+    image[100:170, 100:290] = (255, 0, 0)          # upper row red, lower row blue
+    image[170:240, 100:290] = (0, 0, 255)
+    quad = np.array([[100, 100], [289, 100], [289, 239], [100, 239]], np.float32)
+    reader = PlateReader.__new__(PlateReader)
+    reader.crop_size, reader.profile = (48, 160), VN
+    crop = reader.warp(image, quad)
+    assert crop.shape == (48, 160, 3)
+    assert crop[5:40, 5:75, 0].min() > 200 and crop[5:40, 85:155, 2].min() > 200
+    reader.profile = CN
+    assert reader.warp(image, quad)[5:20, :, 0].min() > 200                   # one row: whole plate at full width
+
+
+def test_api_for_a_german_site(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from src.engine import ReadEngine
+    from src.service.api import create_app
+    from src.settings import Settings
+
+    s = Settings(api_keys=("secret-key",), country="de", weights_dir=tmp_path, db_path=tmp_path / "e.sqlite3")
+    engine = ReadEngine(s.config_path, tmp_path, country="de")            # no release exists yet: empty reader
+    with TestClient(create_app(s, engine=engine)) as c:
+        assert c.get("/readyz").status_code == 503
+        assert c.get("/v1/model", headers=H).json()["country"] == "de"
+        assert c.put("/v1/allowlist/b-ab 123", headers=H, json={}).json()["plate"] == "B-AB123"
+        r = c.put("/v1/allowlist/BAB123", headers=H, json={})
+        assert r.status_code == 422 and "Type the gap" in r.json()["detail"]
+        assert c.put("/v1/allowlist", headers=H, json={"plates": ["M-A 1", "BAB123"]}).status_code == 422
+        assert c.put("/v1/allowlist", headers=H, json={"plates": ["M-A 1", "BA-B 123"]}).json() == {"count": 2}
+        assert c.delete("/v1/allowlist/M A 1", headers=H).json() == {"deleted": "M-A1"}

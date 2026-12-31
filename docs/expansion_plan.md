@@ -1,6 +1,6 @@
 # Expansion plan: Germany, Vietnam and the USA
 
-Written 2026-12-31. Status: proposal; nothing here is built yet. Durations are planning estimates for one developer, not measurements.
+Written 2026-12-31. Status: **phase 1 (country profiles) is built**, see section 9; everything after it is still a proposal. Durations are planning estimates for one developer, not measurements.
 
 ## 1. Recommendation
 
@@ -29,6 +29,7 @@ Three details that would cause **wrong gate openings** if missed:
 - **Germany: the gap carries meaning.** `B-AB 123` (Berlin) and `BA-B 123` (Bamberg) are different cars, but `normalize_plate` turns both into `BAB123`. The recognizer must read the gap, and the allowlist must store it. If the gap is uncertain, the read goes to review.
 - **USA: the same number can exist in several states.** The allowlist key must be state + number. An unknown state goes to review.
 - **Vietnam: D and Đ are different letters.** They must never be merged.
+- **Vietnam: the gap carries meaning too** (found in phase 1). The car `29H-112.34` and the older motorbike `29-H1 1234` both become `29H11234` without it.
 
 ## 3. Data
 
@@ -130,8 +131,34 @@ To budget: photo purchase or capture, labelling, GPU time, one legal check per c
 1. **You:** confirm the order Germany, Vietnam, USA, or name the country where you already have a possible customer. A real customer outweighs the technical order.
 2. **You:** ask one car park near you for written permission to photograph.
 3. **You:** decide on motorbikes in Vietnam: in the first release or later.
-4. **Me:** phase 1, which needs no new data.
-5. **Me:** a German synthetic generator and a first test on the Zenodo plates.
+4. ~~Phase 1, which needs no new data.~~ Done.
+5. **Me:** train a first German recognizer on synthetic plates and test it on the Zenodo plates. The generator exists.
+
+## 9. Phase 1: what was built (2026-12-31)
+
+| Planned | Built |
+|---|---|
+| Profiles | `src/countries/`: characters, formats, sizes, colours and the plate key for CN, DE, VN, US |
+| Gate | A plate with the same characters as a registered one, but another gap or state, goes to review |
+| Decoder | Beam search follows the formats of the country, with variable lengths. The gap is a character with its own confidence |
+| Several frames | Frames vote on the gap first, so `B-AB123` and `BA-B123` cannot be mixed into a third plate |
+| Two-row plates | Cut at half height and read as one line, the same way in training and at the gate |
+| Database | Country and region columns; older databases are migrated at the first start |
+| Weights | `weights/<country>/`; the engine refuses a release made for another country |
+| Generator | `python -m src.data.plate_generator`: labelled synthetic photos for all four countries |
+
+**Exit gate:** met on 2026-12-31. All 7,600 holdout reads are identical to release rc2: same plates, same confidences, same automatic decisions (`scripts/check_identical.py`, result in `reports/results/holdout/china_unchanged.json`). All tests pass.
+
+**Not in phase 1**, although section 4 lists it:
+- the detector that can answer "no plate" (phase 2; needs training data). Today's LocNet was trained on Chinese plates only.
+- the US state classifier (phase 4). Until then every US read goes to review.
+
+**Known limits:**
+- The two-row crop, the German and Vietnamese grammars and the generator are tested on synthetic images only. No accuracy is claimed for any new country.
+- Vietnamese and US sizes, letters and colours come from secondary sources. Check them against QCVN 08:2024 and the state's rules before training.
+- German plates of authorities, the army, diplomats, seasonal and red dealer plates have no format yet. They go to review.
+- US number formats differ by state; for now any 2 to 8 letters or digits are accepted.
+- The generator uses a free stand-in font. An official plate font needs a rights check first.
 
 ## Sources
 

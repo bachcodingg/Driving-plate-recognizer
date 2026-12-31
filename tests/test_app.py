@@ -79,3 +79,22 @@ def test_console_login(monkeypatch):
     at.button[0].click().run()
     assert not at.exception and at.tabs
     assert not any(t.key in ("operator", "weights_dir") for t in at.text_input)
+
+
+def test_console_for_a_german_site(monkeypatch):
+    monkeypatch.setenv("PLATE_COUNTRY", "de")
+    monkeypatch.delenv("PLATE_WEIGHTS_DIR", raising=False)
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    assert not at.exception, at.exception
+    assert any("No trained release" in m.value for m in at.markdown)
+    at.text_input(key="operator").set_value("tester").run()
+
+    def add(plate):
+        next(t for t in at.text_input if t.placeholder == "B-AB 1234").set_value(plate)
+        next(b for b in at.button if b.label == "Add or update").click().run()
+        assert not at.exception, at.exception
+
+    add("BAB123")
+    assert any("Type the gap" in e.value for e in at.error)
+    add("b ab 123")
+    assert not at.error and any("**1** active plate" in m.value for m in at.markdown)

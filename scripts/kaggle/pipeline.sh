@@ -39,10 +39,12 @@ restore_previous() {
   [ -n "$prev" ] || { echo "previous stage's outputs.zip not attached"; exit 1; }
   echo "from $prev"
   unzip -qo "$prev" 'weights/*' 'runs/*' 'reports/*' -d "$REPO"
+  # archives made before country profiles hold the files directly in weights/
+  mkdir -p weights/cn && find weights -maxdepth 1 -type f ! -name .gitkeep -exec mv -t weights/cn {} +
   # The frozen split CSVs and the train-only normalization stats are committed after stage 1.
   [ -f data/splits/test.csv ] || { echo "frozen split CSVs missing from this commit"; exit 1; }
   grep -q 'mean: \[0.45, 0.45, 0.45\]' config.yaml && { echo "normalization stats missing from config.yaml"; exit 1; }
-  ls weights data/splits
+  ls weights/cn data/splits
   grep -A4 '^preprocess:' config.yaml
 }
 
@@ -95,7 +97,7 @@ if [ "$STAGE" = "train" ]; then
 elif [ "$STAGE" = "svm" ]; then
   restore_previous
   step "keep the first Model B (projection segmentation) for the E5 table"
-  [ -f weights/hog_svm_projection.joblib ] || cp weights/hog_svm.joblib weights/hog_svm_projection.joblib
+  [ -f weights/cn/hog_svm_projection.joblib ] || cp weights/cn/hog_svm.joblib weights/cn/hog_svm_projection.joblib
 
   step "HOG-SVM (Model B) with template segmentation"
   python -m src.train.train_svm
@@ -111,17 +113,17 @@ elif [ "$STAGE" = "final" ]; then
   python -m src.train.cache --splits train val
 
   step "LocNet again, whole cosine schedule (stage 1 early-stopped at epoch 10)"
-  [ -f weights/locnet_es.pt ] || cp weights/locnet.pt weights/locnet_es.pt
+  [ -f weights/cn/locnet_es.pt ] || cp weights/cn/locnet.pt weights/cn/locnet_es.pt
   python -m src.train.train_loc --set locnet.weights_name=locnet_full.pt
 
   step "keep the LocNet with the higher validation IoU"
   python - <<'PY'
 import shutil, torch
-best = {n: torch.load(f"weights/{n}", map_location="cpu", weights_only=False)["val"]["iou"]
+best = {n: torch.load(f"weights/cn/{n}", map_location="cpu", weights_only=False)["val"]["iou"]
         for n in ("locnet_es.pt", "locnet_full.pt")}
 pick = max(best, key=best.get)
 print({k: round(v, 4) for k, v in best.items()}, "->", pick)
-shutil.copy2(f"weights/{pick}", "weights/locnet.pt")
+shutil.copy2(f"weights/cn/{pick}", "weights/cn/locnet.pt")
 PY
 
   step "validation evaluation again: LocNet may have changed, thresholds re-frozen on val"

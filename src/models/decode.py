@@ -1,9 +1,9 @@
 """Decoding and confidence for the CRNN.
 
 - greedy_decode:  best path, collapse repeats, drop blanks (comparison point for E8).
-- beam_decode:    grammar-constrained CTC prefix beam search (width 5). Position 1 may only
-                  emit provinces, position 2 only letters, positions 3..7 letters or digits;
-                  only complete 7-character prefixes survive at the end.
+- beam_decode:    grammar-constrained CTC prefix beam search (width 5). The country's plate formats
+                  say what may follow a prefix (China: province, letter, then letters or digits);
+                  only complete plates survive at the end.
 - char_probs:     per-character probabilities from a Viterbi forced alignment of the decoded
                   string; plate confidence = their product (used for accept/review, E7).
 
@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..data.charset import BLANK, PLATE_LEN, allowed_ids, decode_ids
+from ..countries import BLANK, DEFAULT, CountryProfile
 
 NEG_INF = -math.inf
 
@@ -52,12 +52,12 @@ def greedy_ids(log_probs: np.ndarray) -> list[int]:
     return out
 
 
-def beam_ids(log_probs: np.ndarray, beam_width: int = 5, length: int = PLATE_LEN,
-             grammar: bool = True, prune: float = 1e-4, lengths: tuple[int, ...] | None = None) -> list[int] | None:
+def beam_ids(log_probs: np.ndarray, beam_width: int = 5, prune: float = 1e-4, lengths: tuple[int, ...] | None = None,
+             profile: CountryProfile = DEFAULT) -> list[int] | None:
     """CTC prefix beam search. Returns the best complete prefix, or None if none is complete.
-    `lengths` allows several plate lengths (e.g. (7, 8) for blue and green plates); default (length,)."""
-    lengths = tuple(lengths or (length,))
-    length = max(lengths)
+    `lengths` limits the plate lengths, e.g. (7, 8) for blue and green plates; the default is the
+    profile's (China: 7, all formats elsewhere)."""
+    grammar = profile.grammar(lengths or profile.default_lengths)
     T, C = log_probs.shape
     log_prune = math.log(prune)
     # beams: prefix -> (log P ending in blank, log P ending in non-blank)
@@ -77,12 +77,11 @@ def beam_ids(log_probs: np.ndarray, beam_width: int = 5, length: int = PLATE_LEN
             add(prefix, total + float(lp[BLANK]), NEG_INF)          # emit blank
             if prefix:                                                 # repeat last char, no new char
                 add(prefix, NEG_INF, pnb + float(lp[prefix[-1]]))
-            pos = len(prefix)
-            if pos >= length:
+            if len(prefix) >= grammar.max_len:
                 continue
-            allowed = allowed_ids(pos) if grammar else None
+            allowed = grammar.allowed(prefix)
             for c in cand:
-                if allowed is not None and c not in allowed:
+                if c not in allowed:
                     continue
                 p = float(lp[c])
                 if prefix and c == prefix[-1]:
@@ -91,7 +90,7 @@ def beam_ids(log_probs: np.ndarray, beam_width: int = 5, length: int = PLATE_LEN
                     add(prefix + (c,), NEG_INF, total + p)
         ranked = sorted(nxt.items(), key=lambda kv: _logsumexp(*kv[1]), reverse=True)
         beams = {k: (v[0], v[1]) for k, v in ranked[:max(beam_width, 1)]}
-    complete = [(k, _logsumexp(*v)) for k, v in beams.items() if len(k) in lengths]
+    complete = [(k, _logsumexp(*v)) for k, v in beams.items() if grammar.complete(k)]
     if not complete:
         return None
     return list(max(complete, key=lambda kv: kv[1])[0])
@@ -142,42 +141,42 @@ def char_probs(log_probs: np.ndarray, ids: list[int]) -> list[float]:
     return [float(np.exp(log_probs[t, c])) for t, c in zip(frames, ids)]
 
 
-def greedy_decode(log_probs: np.ndarray) -> Decoded:
+def greedy_decode(log_probs: np.ndarray, profile: CountryProfile = DEFAULT) -> Decoded:
     ids = greedy_ids(log_probs)
-    return Decoded(decode_ids(ids), ids, char_probs(log_probs, ids))
+    return Decoded(profile.decode_ids(ids), ids, char_probs(log_probs, ids))
 
 
-def beam_decode(log_probs: np.ndarray, beam_width: int = 5, length: int = PLATE_LEN,
-                lengths: tuple[int, ...] | None = None) -> Decoded:
-    ids = beam_ids(log_probs, beam_width, length, lengths=lengths)
-    if ids is None:  # no grammatical 7-char path: fall back to greedy, confidence will be low
-        return greedy_decode(log_probs)
-    return Decoded(decode_ids(ids), ids, char_probs(log_probs, ids))
+def beam_decode(log_probs: np.ndarray, beam_width: int = 5, lengths: tuple[int, ...] | None = None,
+                profile: CountryProfile = DEFAULT) -> Decoded:
+    ids = beam_ids(log_probs, beam_width, lengths=lengths, profile=profile)
+    if ids is None:  # no path is a valid plate: fall back to greedy, confidence will be low
+        return greedy_decode(log_probs, profile)
+    return Decoded(profile.decode_ids(ids), ids, char_probs(log_probs, ids))
 
 
 def multihead_decode(log_probs: np.ndarray, grammar: bool = True) -> Decoded:
-    """Decode the (L, C) output of MultiHeadRecognizer, masking classes by position."""
+    """Decode the (L, C) output of MultiHeadRecognizer, masking classes by position. Course ablation, China only."""
     ids, probs = [], []
     for pos, row in enumerate(log_probs):
         row = row.copy()
         row[BLANK] = NEG_INF
         if grammar:
             mask = np.full_like(row, NEG_INF)
-            idx = list(allowed_ids(pos))
+            idx = list(DEFAULT.grammar(DEFAULT.default_lengths).allowed(tuple(ids)))
             mask[idx] = 0.0
             row = row + mask
         k = int(np.argmax(row))
         ids.append(k)
         probs.append(float(np.exp(log_probs[pos, k])))
-    return Decoded(decode_ids(ids), ids, probs)
+    return Decoded(DEFAULT.decode_ids(ids), ids, probs)
 
 
 def decode_batch(log_probs: np.ndarray, method: str = "beam", beam_width: int = 5,
-                 lengths: tuple[int, ...] | None = None) -> list[Decoded]:
+                 lengths: tuple[int, ...] | None = None, profile: CountryProfile = DEFAULT) -> list[Decoded]:
     """Decode a batch (N, T, C). method: beam | greedy | multihead. `lengths`: allowed plate lengths
-    for the beam search (default 7, the blue plate; the product model also allows 8, green plates)."""
+    for the beam search (China: default 7, the blue plate; the product model also allows 8, green plates)."""
     if method == "multihead":
         return [multihead_decode(lp) for lp in log_probs]
     if method == "greedy":
-        return [greedy_decode(lp) for lp in log_probs]
-    return [beam_decode(lp, beam_width, lengths=lengths) for lp in log_probs]
+        return [greedy_decode(lp, profile) for lp in log_probs]
+    return [beam_decode(lp, beam_width, lengths, profile) for lp in log_probs]

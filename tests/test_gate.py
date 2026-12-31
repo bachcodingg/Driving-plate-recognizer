@@ -45,3 +45,27 @@ def test_plausible_quad():
     assert not plausible_quad(square, shape)[0]
     tiny = np.array([[400, 500], [430, 500], [430, 510], [400, 510]], float)
     assert not plausible_quad(tiny, shape)[0]
+
+
+def test_confusable_plates_go_to_review():
+    from src.countries import DE, US, VN
+
+    d = decide("BA-B 123", True, {"B-AB123"}, profile=DE)
+    assert d.action == REVIEW and d.match == "B-AB123"
+    assert decide("B-AB 123", True, {"B-AB123"}, profile=DE).action == OPEN
+    assert decide("BAB123", True, {"B-AB123"}, profile=DE).action == REVIEW          # gap not read
+    assert decide("M-XY 77", True, {"B-AB123"}, profile=DE).action == DENY
+    assert decide("NV:7ABC123", True, {"CA:7ABC123"}, profile=US).action == REVIEW   # other state
+    assert decide("7ABC123", True, {"CA:7ABC123"}, profile=US).action == REVIEW      # state unknown
+    assert decide("29-H1 1234", True, {"29H-11234"}, profile=VN).action == REVIEW    # motorbike, not the car
+    assert decide("30Đ-123.45", True, {"30D-12345"}, profile=VN).action == REVIEW
+
+
+def test_plausible_quad_uses_the_country_sizes():
+    from src.countries import DE, VN
+
+    shape = (720, 1160, 3)
+    bike = np.array([[400, 400], [590, 400], [590, 540], [400, 540]], float)          # 190 x 140
+    assert not plausible_quad(bike, shape)[0] and plausible_quad(bike, shape, VN)[0]
+    long = np.array([[100, 400], [800, 400], [800, 500], [100, 500]], float)          # aspect 7, seen at an angle
+    assert not plausible_quad(long, shape)[0] and plausible_quad(long, shape, DE)[0]

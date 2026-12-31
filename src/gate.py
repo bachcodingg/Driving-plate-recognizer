@@ -9,42 +9,39 @@ Decisions:
   ACCEPT  read accepted and no allowlist is configured (log only, e.g. pay-on-exit car parks)
   DENY    read accepted but the plate is not registered
   REVIEW  low confidence, no calibrated threshold, a string that is not a valid plate, an implausible
-          plate region, or a near match to a registered plate (one character off): a person decides
+          plate region, or a near match to a registered plate (one character off, or the same
+          characters with another gap or US state): a person decides
+
+What a valid plate is and how it is written down comes from the site's country profile.
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
-from .data.charset import ALNUM, LETTERS, PROVINCES
+from .countries import DEFAULT, CountryProfile
 
 OPEN, ACCEPT, DENY, REVIEW = "OPEN", "ACCEPT", "DENY", "REVIEW"
 
-# province + city letter + 5 (blue, 7 chars) or 6 (green new-energy, 8 chars) letters/digits; no I or O
-PLATE_RE = re.compile(f"^[{''.join(PROVINCES)}][{''.join(LETTERS)}][{''.join(ALNUM)}]{{5,6}}$")
 
-_SEPARATORS = re.compile(r"[\s·•\-_.]+")
-
-
-def normalize_plate(text: str) -> str:
-    """Upper-case and drop the separators people type (spaces, the middle dot, dashes)."""
-    return _SEPARATORS.sub("", text or "").upper()
+def normalize_plate(text: str, profile: CountryProfile = DEFAULT) -> str:
+    """The key of a typed or recognized plate, see src/countries/base.py."""
+    return profile.normalize(text)
 
 
-def parse_allowlist(raw: str) -> set[str]:
+def parse_allowlist(raw: str, profile: CountryProfile = DEFAULT) -> set[str]:
     """One plate per line or comma separated; blank lines and '#' comments are ignored."""
     plates = set()
     for line in (raw or "").splitlines():
         line = line.split("#", 1)[0]
         for item in line.split(","):
-            p = normalize_plate(item)
+            p = profile.normalize(item)
             if p:
                 plates.add(p)
     return plates
 
 
-def valid_format(plate: str) -> bool:
-    return bool(PLATE_RE.match(normalize_plate(plate)))
+def valid_format(plate: str, profile: CountryProfile = DEFAULT) -> bool:
+    return profile.valid(plate)
 
 
 def edit_distance(a: str, b: str) -> int:
@@ -76,11 +73,11 @@ class GateDecision:
 
 
 def decide(text: str | None, accept: bool | None, allowlist: set[str] | None = None,
-           plausible: bool = True) -> GateDecision:
-    plate = normalize_plate(text or "")
+           plausible: bool = True, profile: CountryProfile = DEFAULT) -> GateDecision:
+    plate = profile.normalize(text or "")
     if not plate:
         return GateDecision(REVIEW, "No plate could be read", plate)
-    if not valid_format(plate):
+    if not profile.valid(plate):
         return GateDecision(REVIEW, f"'{plate}' is not a valid plate format", plate)
     if not plausible:
         return GateDecision(REVIEW, "The detected region does not look like a plate", plate)
@@ -95,12 +92,15 @@ def decide(text: str | None, accept: bool | None, allowlist: set[str] | None = N
     near, dist = nearest(plate, allowlist)
     if dist == 1:
         return GateDecision(REVIEW, f"One character away from registered plate {near}", plate, near)
+    for p in sorted(allowlist):
+        if profile.confusable(plate, p):
+            return GateDecision(REVIEW, f"Same characters as registered plate {p}, but not the same plate", plate, p)
     return GateDecision(DENY, "Plate is not registered", plate)
 
 
-def plausible_quad(corners, image_shape) -> tuple[bool, str]:
+def plausible_quad(corners, image_shape, profile: CountryProfile = DEFAULT) -> tuple[bool, str]:
     """Cheap sanity check on a predicted plate quadrilateral (LocNet always returns four corners,
-    even when there is no plate). Chinese plates are 440 x 140 mm, an aspect ratio of about 3.1."""
+    even when there is no plate). The believable shapes come from the country's plate sizes."""
     import numpy as np
 
     c = np.asarray(corners, dtype=float)
@@ -112,8 +112,10 @@ def plausible_quad(corners, image_shape) -> tuple[bool, str]:
         return False, "degenerate region"
     aspect = width / height
     area = 0.5 * abs(np.dot(c[:, 0], np.roll(c[:, 1], 1)) - np.dot(c[:, 1], np.roll(c[:, 0], 1)))
-    if not 1.5 <= aspect <= 6.5:
-        return False, f"aspect ratio {aspect:.1f} (a plate is about 3.1)"
+    lo, hi = profile.aspect_range
+    if not lo <= aspect <= hi:
+        sizes = " or ".join(dict.fromkeys(f"{lay.aspect:.1f}" for lay in profile.layouts))
+        return False, f"aspect ratio {aspect:.1f} (a plate is about {sizes})"
     if area < 0.0005 * w * h:
         return False, "region is too small to read reliably"
     if width < 60:

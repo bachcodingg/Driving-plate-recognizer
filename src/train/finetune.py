@@ -256,7 +256,7 @@ def finetune_locnet(cfg: dict, out: Path, epochs: int, lr: float, batch: int, wo
     tdl = DataLoader(tr, shuffle=True, drop_last=True, **kw)   # not persistent: set_epoch must reach the workers
     vdl = DataLoader(va, shuffle=False, **kw)   # not persistent either: idle workers hold about 0.4 GB each
     model = build_locnet(cfg)
-    load_init(model, REPO_ROOT / "weights" / "locnet.pt")
+    load_init(model, REPO_ROOT / "weights" / "cn" / "locnet.pt")
     model.to(dev)
     state_path = out / "locnet_resume.pt"
     out.mkdir(parents=True, exist_ok=True)
@@ -344,7 +344,7 @@ def finetune_crnn(cfg: dict, out: Path, epochs: int, lr: float, batch: int, work
     tdl = DataLoader(tr, shuffle=True, drop_last=True, **kw)   # not persistent: set_epoch must reach the workers
     vdl = DataLoader(va, shuffle=False, persistent_workers=workers > 0, **kw)
     model = build_recognizer(cfg)
-    load_init(model, REPO_ROOT / "weights" / "crnn.pt")
+    load_init(model, REPO_ROOT / "weights" / "cn" / "crnn.pt")
     model.to(dev)
     base = eval_crnn(model, vdl, dev)
     print(f"start: calib {base}")

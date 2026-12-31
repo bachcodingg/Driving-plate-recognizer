@@ -45,6 +45,7 @@ Both ports speak plain HTTP, so passwords and keys can be read on the network. K
 | Variable | Default | Meaning |
 |---|---|---|
 | `PLATE_API_KEYS` | *(empty: API refuses all `/v1` calls)* | Comma-separated keys for `X-API-Key`. Use one key per integrating system, so a key can be revoked alone. The placeholder from `.env.example` is never accepted. |
+| `PLATE_COUNTRY` | `cn` | Whose plates the site reads: `cn`, `de`, `vn` or `us`. **Only `cn` has a trained release**; with another value the API refuses to start until one is in `weights/<country>/`. Use one database per country (`PLATE_DB_PATH`). |
 | `PLATE_CONSOLE_USERS` | *(empty: console stays closed)* | Comma-separated console accounts from `python -m src.auth <name>`. |
 | `PLATE_RATE_LIMIT_PER_MIN` | `120` | Reads per minute and API key; more get `429` with `Retry-After`. `0` = no limit. |
 | `PLATE_AUDIT_RETENTION_DAYS` | `365` | Audit entries older than this are deleted. They can name plates. |
@@ -71,7 +72,7 @@ The response includes `plate`, `confidence`, `decision` (`OPEN`, `ACCEPT`, `DENY
 
 - `GET /v1/reviews` lists pending reviews.
 - `POST /v1/events/{id}/resolve` takes `{"action": "OPEN"|"DENY", "plate": "...", "operator": "..."}`.
-- `PUT` and `DELETE /v1/allowlist/{plate}` manage the allowlist.
+- `PUT` and `DELETE /v1/allowlist/{plate}` manage the allowlist. Outside China a plate without its gap or state gets `422`.
 - `GET /v1/events?plate=&since=` searches events.
 - `GET /v1/stats` and `GET /v1/audit` cover operations.
 - `GET /v1/model` reports the model in use.
@@ -112,13 +113,21 @@ A release is a folder containing:
 python -m src.train.finetune crnn --out build/release           # (and locnet) on new data
 python -m src.onnx_backend export --weights build/release
 python -m src.eval.release calibrate --weights build/release --loc-zoom 3   # second, zoomed localization pass
-python -m src.eval.release holdout   --weights build/release --baseline weights
+python -m src.eval.release holdout   --weights build/release --baseline weights/cn
 python scripts/make_manifest.py --weights build/release --version X.Y.Z --metrics reports/results/holdout/summary.json
 ```
 
-Ship the release only if the holdout table is at least as good as the previous release in every condition. Copy the folder into `weights/`, rebuild the image and run `docker compose up -d`.
+Ship the release only if the holdout table is at least as good as the previous release in every condition. Copy the folder into `weights/cn/`, rebuild the image and run `docker compose up -d`.
 
 The service refuses to start if any file does not match `manifest.json`. That is deliberate: weight files are code. Keep the previous image tag to roll back.
+
+### Update from 1.0.0-rc2 or older
+
+1. **Make a backup first** (section 7).
+2. Rebuild the image and run `docker compose up -d`. The first start adds the country columns to the database, in one step that either completes or changes nothing.
+3. If you set `PLATE_WEIGHTS_DIR=weights`, remove it: the Chinese release now sits in `weights/cn/`.
+
+The older release cannot use the updated database. To go back, install the old image **and** restore the backup.
 
 ## 7. Back up and restore
 
@@ -152,6 +161,8 @@ A backup contains plates. Delete old backups on the same schedule as the events,
 | `503 API keys are not configured` | `PLATE_API_KEYS` is empty in `.env`. |
 | Service won't start: "does not match its SHA-256" | A weight file changed without a new manifest. Restore the release folder or rebuild the manifest from a trusted release. |
 | Many reads go to review | Camera angle, focus, IR at night, or plates too small (under about 100 px wide). See the warnings in the read response, then re-aim or zoom. |
+| `written by a newer release` | The database was updated by a newer image. Use that image again, or restore the backup made before the update. |
+| `is not a German plate` (or another country) | The gap or the state is missing. Type `B-AB 1234`, `30A-123.45` or `CA:7ABC123`. |
 | Slow reads | Use `PLATE_BACKEND=onnx`, set `PLATE_TORCH_THREADS` to the number of physical cores, or send fewer frames. |
 | Disk filling up | Lower `PLATE_RETENTION_DAYS` or set `PLATE_STORE_CROPS=0` (this disables retraining from reviews). |
 

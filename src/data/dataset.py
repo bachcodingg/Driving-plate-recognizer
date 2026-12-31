@@ -14,9 +14,9 @@ import torch
 from torch.utils.data import Dataset
 from tqdm import tqdm
 
+from ..countries import get_profile
 from . import augment
-from .charset import encode
-from .warp import corners_from_row, normalize_corners, padded_warp, warp_plate
+from .warp import corners_from_row, crop_for_reading, normalize_corners, padded_warp
 
 CACHE_SIZE = (64, 208)   # padded crop stored in the cache (H, W)
 CACHE_MARGIN = 0.15
@@ -134,9 +134,12 @@ class PlateDataset(Dataset):
         self.seed = cfg["seed"]
         self.epoch = 0
         self.pred_corners = corners
+        self.profile = get_profile(cfg.get("country"))
         self.cache = None
         cache_path = Path(cfg["paths"]["cache_dir"]) / f"{split}_crops.npz"
-        if use_cache and corners is None and cache_path.exists():
+        # the cache stretches every plate to one shape, which hides whether it has one row or two
+        one_row = all(lay.rows == 1 for lay in self.profile.layouts)
+        if use_cache and one_row and corners is None and cache_path.exists():
             data = np.load(cache_path, allow_pickle=True)
             if len(data["crops"]) == len(self.df):
                 self.cache = (data["crops"], data["corners"])
@@ -157,14 +160,14 @@ class PlateDataset(Dataset):
         if self.train:
             rng = np.random.default_rng((self.seed, self.epoch, i))
             corners = augment.jitter_quad(corners, self.cfg["augment"], rng)
-            crop = warp_plate(img, corners, self.size)
+            crop = crop_for_reading(img, corners, self.size, self.profile)
             return augment.photometric(crop, self.cfg["augment"], rng)
-        return warp_plate(img, corners, self.size)
+        return crop_for_reading(img, corners, self.size, self.profile)
 
     def __getitem__(self, i: int):
         text = self.df.iloc[i]["text"]
         x = to_tensor(self.crop(i), self.mean, self.std)
-        return x, torch.tensor(encode(text), dtype=torch.long), text
+        return x, torch.tensor(self.profile.encode(text), dtype=torch.long), text
 
 
 def collate_plates(batch):

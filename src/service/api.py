@@ -22,8 +22,9 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from ..auth import RateLimiter
+from ..countries import get_profile
 from ..engine import ReadEngine
-from ..gate import OPEN, normalize_plate
+from ..gate import OPEN
 from ..imageio import ImageError, decode_image, encode_jpeg
 from ..settings import Settings, get_settings
 from ..store import Store
@@ -75,6 +76,7 @@ def create_app(settings: Settings | None = None, engine: ReadEngine | None = Non
     setup_logging()
     s = settings or get_settings()
     state: dict = {}
+    profile = get_profile(s.country)
     limiter = RateLimiter(s.rate_limit)
     max_body = int((s.max_frames * s.max_upload_mb + 1) * 2**20)
 
@@ -120,8 +122,8 @@ def create_app(settings: Settings | None = None, engine: ReadEngine | None = Non
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         state["engine"] = engine or ReadEngine(s.config_path, s.weights_dir, verify=s.verify_weights, threads=s.threads,
-                                              backend=s.backend)
-        state["store"] = store or Store(s.db_path)
+                                              backend=s.backend, country=profile)
+        state["store"] = store or Store(s.db_path, profile)
         state["outputs"] = outputs or Outputs()
         state["sem"] = threading.Semaphore(2)  # at most 2 concurrent inferences per process
         state["store"].purge(s.retention_days, audit_days=s.audit_retention_days)
@@ -129,7 +131,7 @@ def create_app(settings: Settings | None = None, engine: ReadEngine | None = Non
         threading.Thread(target=purge_loop, args=(stop,), daemon=True).start()
         if not s.api_keys:
             log.warning("PLATE_API_KEYS is empty: every /v1 request will be refused")
-        log.info("ready: model %s, db %s", state["engine"].version, s.db_path)
+        log.info("ready: %s plates, model %s, db %s", profile.name, state["engine"].version, s.db_path)
         yield
         stop.set()
         if store is None:
@@ -260,12 +262,15 @@ def create_app(settings: Settings | None = None, engine: ReadEngine | None = Non
     def delete_plate(plate: str, x_operator: str | None = Header(None)):
         if not state["store"].remove_plate(plate, actor(x_operator)):
             raise HTTPException(404, "plate not on the allowlist")
-        return {"deleted": normalize_plate(plate)}
+        return {"deleted": profile.normalize(plate)}
 
     @app.put("/v1/allowlist", tags=["allowlist"], dependencies=v1)
     def replace_allowlist(body: AllowlistBody, x_operator: str | None = Header(None)):
-        plates = {normalize_plate(p) for p in body.plates if normalize_plate(p)}
-        return {"count": state["store"].replace_allowlist(plates, actor(x_operator))}
+        plates = {profile.normalize(p) for p in body.plates if profile.normalize(p)}
+        try:
+            return {"count": state["store"].replace_allowlist(plates, actor(x_operator))}
+        except ValueError as err:
+            raise HTTPException(422, str(err)) from err
 
     # ------------------------------------------------------------------ privacy
     @app.delete("/v1/plates/{plate}", tags=["privacy"], dependencies=v1)
@@ -290,7 +295,7 @@ def create_app(settings: Settings | None = None, engine: ReadEngine | None = Non
     def model():
         e = state["engine"]
         m = e.reader.manifest or {}
-        return {"version": e.version, "threshold": e.default_threshold(), "calibration": e.calibration,
+        return {"version": e.version, "country": profile.code, "threshold": e.default_threshold(), "calibration": e.calibration,
                 "metrics": m.get("metrics", {}), "files": m.get("files", {}), "tta": s.tta,
                 "localizer": s.localizer, "backend": e.reader.backend}
 

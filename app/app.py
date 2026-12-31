@@ -37,8 +37,9 @@ sys.path.insert(0, str(ROOT))
 
 from src import manifest  # noqa: E402
 from src.auth import Login, parse_users  # noqa: E402
+from src.countries import CountryProfile, get_profile  # noqa: E402
 from src.engine import ReadEngine, ReadResult  # noqa: E402
-from src.gate import ACCEPT, DENY, OPEN, REVIEW, GateDecision, normalize_plate, parse_allowlist  # noqa: E402
+from src.gate import ACCEPT, DENY, OPEN, REVIEW, GateDecision, parse_allowlist  # noqa: E402
 from src.imageio import ImageError, decode_image, encode_jpeg  # noqa: E402
 from src.pipeline import Reading  # noqa: E402
 from src.settings import get_settings  # noqa: E402
@@ -82,6 +83,10 @@ h1 {font-weight: 750; letter-spacing: -.02em; margin-bottom: 0;}
 .plate .dot {color: #fff; font-size: 2rem; line-height: 1.1; padding: 0 .05rem; align-self: center;}
 .plate.green {background: linear-gradient(#f8fafc, #86efac); outline-color: #16a34a;}
 .plate.green .ch, .plate.green .dot {color: #111827;}
+.plate.white {background: #f8fafc; outline-color: #111827;}
+.plate.white .ch, .plate.white .dot {color: #111827;}
+.plate.green .ch.low, .plate.white .ch.low {color: #b45309; text-decoration-color: #b45309;}
+.plate.white .bar {background: rgba(15,23,42,.15);}
 .legend {text-align: center; color: #64748b; font-size: .8rem; margin-top: .35rem;}
 .kv {display: grid; grid-template-columns: repeat(2, 1fr); gap: .6rem;}
 .kv div {background: #f8fafc; border-radius: 10px; padding: .55rem .7rem;}
@@ -96,7 +101,7 @@ h1 {font-weight: 750; letter-spacing: -.02em; margin-bottom: 0;}
 
 # --------------------------------------------------------------------------- resources
 @st.cache_resource
-def get_engine(weights_dir: str) -> tuple[ReadEngine, str | None]:
+def get_engine(weights_dir: str, country: str) -> tuple[ReadEngine, str | None]:
     """Load the models. Verified against weights/manifest.json when one exists; returns a warning
     when the weights are unverified (development) so the console can say so."""
     s = get_settings()
@@ -105,14 +110,14 @@ def get_engine(weights_dir: str) -> tuple[ReadEngine, str | None]:
         wd = ROOT / wd
     has_manifest = (wd / manifest.MANIFEST).exists()
     engine = ReadEngine(s.config_path, wd, verify=has_manifest and s.verify_weights, threads=s.threads,
-                        backend=s.backend)
+                        backend=s.backend, country=country)
     warn = None if has_manifest else "Weights have no manifest: their integrity is not checked (development mode)."
     return engine, warn
 
 
 @st.cache_resource
-def get_store(db_path: str) -> Store:
-    st_ = Store(db_path)
+def get_store(db_path: str, country: str) -> Store:
+    st_ = Store(db_path, get_profile(country))
     st_.purge(get_settings().retention_days, audit_days=get_settings().audit_retention_days)
     return st_
 
@@ -186,10 +191,11 @@ def conf_colour(c: float, low: float) -> str:
     return "#f87171"
 
 
-def plate_html(text: str, char_conf: list[float], low: float, normalise: float = 1.0) -> str:
+def plate_html(text: str, char_conf: list[float], low: float, profile: CountryProfile, normalise: float = 1.0) -> str:
     """Render a read like a real plate; each character carries a confidence bar.
     `normalise` maps SVM margins onto 0..1 for the bar length."""
     text = text or "-"
+    css, separators = profile.css(text)
     confs = list(char_conf) + [0.0] * max(0, len(text) - len(char_conf))
     cells = []
     for i, ch in enumerate(text):
@@ -198,10 +204,9 @@ def plate_html(text: str, char_conf: list[float], low: float, normalise: float =
         cls = "ch low" if char_conf and c < low else "ch"
         cells.append(f"<div class='cell' title='confidence {c:.3f}'><span class='{cls}'>{html.escape(ch)}</span>"
                      f"<div class='bar'><i style='width:{width}%;background:{conf_colour(c / normalise, low / normalise)}'></i></div></div>")
-        if i == 1 and len(text) >= 7:
-            cells.append("<span class='dot'>·</span>")
-    green = " green" if len(text) == 8 else ""
-    return f"<div class='plate-wrap'><div class='plate{green}'>{''.join(cells)}</div></div>"
+        if i in separators:
+            cells.append(f"<span class='dot'>{separators[i].replace(' ', '&nbsp;')}</span>")
+    return f"<div class='plate-wrap'><div class='plate {css}'>{''.join(cells)}</div></div>"
 
 
 def decision_html(dec: GateDecision) -> str:
@@ -217,13 +222,13 @@ def badge(accept: bool | None) -> str:
     return f"<span class='pill' style='background:{colour};color:#fff'>{text}</span>"
 
 
-def show_reading(title: str, r: Reading | None, conf_label: str, low: float, normalise: float,
+def show_reading(title: str, profile: CountryProfile, r: Reading | None, conf_label: str, low: float, normalise: float,
                  accept: bool | None, detail: bool) -> None:
     st.subheader(title)
     if r is None:
         st.info("weights not found")
         return
-    st.markdown(plate_html(r.text, r.char_conf, low, normalise), unsafe_allow_html=True)
+    st.markdown(plate_html(r.text, r.char_conf, low, profile, normalise), unsafe_allow_html=True)
     st.markdown(badge(accept), unsafe_allow_html=True)
     c1, c2 = st.columns(2)
     c1.metric("inference", f"{r.ms:.1f} ms")
@@ -319,7 +324,7 @@ def tab_read(ctx: dict) -> None:
             st.error("No plate found by the localizer. Try LocNet, or another frame.")
             return
         chars = best.readings["crnn"].char_conf if "crnn" in best.readings else best.char_conf
-        st.markdown("<div class='card'><h4>Plate read</h4>" + plate_html(res.plate, chars, LOW_CHAR_CONF)
+        st.markdown("<div class='card'><h4>Plate read</h4>" + plate_html(res.plate, chars, LOW_CHAR_CONF, ctx["profile"])
                     + "<div class='legend'>bar = per-character confidence · "
                       "<span style='color:#ca8a04'>yellow</span> characters are uncertain</div></div>",
                     unsafe_allow_html=True)
@@ -350,11 +355,11 @@ def tab_read(ctx: dict) -> None:
         crnn, svm = best.readings.get("crnn"), best.readings.get("svm")
         thr = res.threshold
         with a:
-            show_reading("Model A: CRNN", crnn, "plate confidence", LOW_CHAR_CONF, 1.0,
+            show_reading("Model A: CRNN", ctx["profile"], crnn, "plate confidence", LOW_CHAR_CONF, 1.0,
                          None if (crnn is None or thr is None) else crnn.confidence >= thr, ctx["engineer"])
         with b:
             low, norm = svm_scale(engine)
-            show_reading("Model B: HOG + SVM", svm, "min margin", low, norm, None if svm is None else svm.accept,
+            show_reading("Model B: HOG + SVM", ctx["profile"], svm, "min margin", low, norm, None if svm is None else svm.accept,
                          ctx["engineer"])
         st.caption("Model A is the production recognizer. Model B is the classical baseline, kept for comparison: "
                    "it is slower and far less accurate on hard images (see Model card).")
@@ -378,7 +383,7 @@ def tab_review(ctx: dict) -> None:
                     st.image(full["crop"], width="stretch")
                 st.caption(f"#{e['id']} · {e['ts'][:19].replace('T', ' ')} UTC · lane {e['lane']}")
             with c2:
-                st.markdown(plate_html(e["plate"], [], LOW_CHAR_CONF), unsafe_allow_html=True)
+                st.markdown(plate_html(e["plate"], [], LOW_CHAR_CONF, ctx["profile"]), unsafe_allow_html=True)
                 st.caption(f"{e['reason']} · confidence {e['confidence'] or 0:.3f}")
             with c3:
                 plate = st.text_input("Plate (correct if wrong)", e["plate"], key=f"rv_plate_{e['id']}")
@@ -482,26 +487,35 @@ def tab_allowlist(ctx: dict) -> None:
         st.warning("Enter your name under **Operator** in the sidebar to edit the allowlist (changes are audited).")
     with st.form("add_plate", clear_on_submit=True, border=True):
         c1, c2, c3, c4 = st.columns([2, 2, 1.3, 1.3])
-        plate = c1.text_input("Plate", placeholder="皖A12345")
+        plate = c1.text_input("Plate", placeholder=ctx["profile"].example,
+                              help=ctx["profile"].key_help or None)
         label = c2.text_input("Label", placeholder="e.g. tenant, visitor, staff")
         vf = c3.date_input("Valid from", value=None)
         vu = c4.date_input("Valid until", value=None)
         if st.form_submit_button("Add or update", type="primary", disabled=not who) and plate.strip():
-            store.upsert_plate(plate, who, label, str(vf) if vf else None, str(vu) if vu else None)
-            st.rerun()
+            try:
+                store.upsert_plate(plate, who, label, str(vf) if vf else None, str(vu) if vu else None)
+            except ValueError as e:
+                st.error(str(e))
+            else:
+                st.rerun()
     c1, c2 = st.columns([2, 1])
     with c1.form("remove_plate", clear_on_submit=True, border=False):
         r1, r2 = st.columns([3, 1])
         p = r1.text_input("Remove plate", label_visibility="collapsed", placeholder="plate to remove")
         if r2.form_submit_button("Remove", disabled=not who, width="stretch") and p.strip():
             if not store.remove_plate(p, who):
-                st.warning(f"{normalize_plate(p)} is not on the list.")
+                st.warning(f"{ctx['profile'].normalize(p)} is not on the list.")
             st.rerun()
     with c2.expander("Bulk import"):
         raw = st.text_area("one plate per line or comma separated", key="allowlist_bulk", height=120)
         if st.button("Replace whole list", disabled=not who or not raw.strip(), key="bulk_replace"):
-            store.replace_allowlist(parse_allowlist(raw), who)
-            st.rerun()
+            try:
+                store.replace_allowlist(parse_allowlist(raw, ctx["profile"]), who)
+            except ValueError as e:
+                st.error(f"Nothing was changed: {e}")
+            else:
+                st.rerun()
 
 
 def tab_model_card(ctx: dict) -> None:
@@ -510,6 +524,12 @@ def tab_model_card(ctx: dict) -> None:
     st.markdown(f"#### Model release `{engine.version}`")
     if m.get("notes"):
         st.caption(m["notes"])
+    if ctx["profile"].code != "cn":
+        released = engine.reader.manifest is not None
+        st.markdown(f"This site is set to **{ctx['profile'].name}** plates. " + (
+            "" if released else "No trained release exists for them yet, so nothing can be read; allowlist and "
+                                "event log work."))
+        return
     st.markdown(
         "- **Reads:** Chinese blue plates (7 characters)" + (" and green new-energy plates (8 characters)"
                                                           if engine.calibration.get("green") else "")
@@ -576,7 +596,7 @@ def main() -> None:
             weights_dir = str(s.weights_dir.relative_to(ROOT)) if s.weights_dir.is_relative_to(ROOT) else str(s.weights_dir)
             if not user:   # development only: an installed console runs the verified release and nothing else
                 weights_dir = st.text_input("weights folder", weights_dir, key="weights_dir")
-            engine, weights_warning = get_engine(weights_dir)
+            engine, weights_warning = get_engine(weights_dir, s.country)
             options = (["LocNet (CNN)"] if engine.reader.locnet is not None else []) + ["Classical (HSV)"]
             loc_choice = st.radio("localization", options, key="localizer")
             decoding = st.radio("CRNN decoding", ["beam (grammar)", "greedy"], key="decoding")
@@ -603,8 +623,8 @@ def main() -> None:
         st.warning("No recognizer weights found in the weights folder. Train the models or point "
                    "Advanced → weights folder at the trained weights.")
 
-    store = get_store(str(s.db_path))
-    ctx = {"engine": engine, "store": store, "cfg": engine.cfg, "allowlist": store.active_plates(),
+    store = get_store(str(s.db_path), s.country)
+    ctx = {"engine": engine, "profile": engine.profile, "store": store, "cfg": engine.cfg, "allowlist": store.active_plates(),
            "localizer": "locnet" if loc_choice.startswith("LocNet") else "hsv",
            "decoding": "beam" if decoding.startswith("beam") else "greedy", "tta": tta, "min_conf": min_conf,
            "engineer": engineer, "operator": operator, "lane": lane.strip() or "default",

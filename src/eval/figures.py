@@ -4,7 +4,7 @@
 
 Writes to reports/figures/<split>/ (so the test run does not overwrite the val figures):
   loss_locnet.png, loss_crnn.png        train/val loss (+ val accuracy for the CRNN)
-  svm_grid_<group>.png                  copied from the SVM run behind weights/hog_svm.joblib
+  svm_grid_<group>.png                  copied from the SVM run behind weights/cn/hog_svm.joblib
   results_table.md / results_table.png  model x subset full-plate accuracy with 95% CI
   confusion_<model>.png                 letters + digits confusion matrices
   coverage.png                          accuracy vs coverage, targets marked
