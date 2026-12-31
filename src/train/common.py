@@ -50,6 +50,50 @@ def publish(run_file: Path, weights_dir: str, name: str) -> Path:
     return out
 
 
+class Resume:
+    """Saves a step-based run at every evaluation, so that a crash costs at most one interval.
+
+    `parts` are the objects with a state (model, optimizer, schedule, scaler). A run only continues a
+    file that was written with the same plan.
+    """
+
+    def __init__(self, path: Path, plan: dict, **parts):
+        self.path, self.plan, self.parts = path, plan, parts
+
+    def load(self) -> tuple[int, dict | None]:
+        """(steps already done, best result so far); (0, None) for a new run."""
+        if not self.path.exists():
+            return 0, None
+        state = torch.load(self.path, map_location="cpu", weights_only=True)
+        if state["plan"] != self.plan:
+            raise SystemExit(f"{self.path} belongs to a run with {state['plan']}, not {self.plan}")
+        for name, part in self.parts.items():
+            part.load_state_dict(state[name])
+        return state["step"], state["best"]
+
+    def save(self, step: int, best: dict) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        torch.save({"plan": self.plan, "step": step, "best": best,
+                    **{name: part.state_dict() for name, part in self.parts.items()}}, tmp)
+        tmp.replace(self.path)
+
+    def done(self) -> None:
+        self.path.unlink(missing_ok=True)
+
+
+class From(torch.utils.data.Dataset):
+    """A dataset without its first items, for a run that continues."""
+
+    def __init__(self, data, first: int):
+        self.data, self.first = data, first
+
+    def __len__(self) -> int:
+        return len(self.data) - self.first
+
+    def __getitem__(self, i: int):
+        return self.data[self.first + i]
+
+
 def set_epoch(loader, epoch: int) -> None:
     """Datasets seed their augmentation with (seed, epoch, index)."""
     ds = loader.dataset

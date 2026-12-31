@@ -73,13 +73,14 @@ def test_failed_migration_leaves_the_old_database(tmp_path, monkeypatch):
 def test_two_processes_migrate_once(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
 
-    db = tmp_path / "e.sqlite3"
-    _rc2(db)
-    with ThreadPoolExecutor(4) as pool:                  # API and console start together after an update
-        stores = list(pool.map(Store, [db] * 4))
-    assert all(len(s.list_events()) == 3 for s in stores)
-    for s in stores:
-        s.close()
+    for i in range(12):                                  # often enough to meet the race
+        db = tmp_path / f"{i}.sqlite3"
+        _rc2(db)
+        with ThreadPoolExecutor(4) as pool:              # API and console start together after an update
+            stores = list(pool.map(Store, [db] * 4))
+        assert all(len(s.list_events()) == 3 for s in stores)
+        for s in stores:
+            s.close()
 
 
 def test_newer_database_is_refused(tmp_path):

@@ -25,7 +25,7 @@ def _formats() -> tuple[Format, ...]:
                         continue
                     slots = (_TOWN,) * town + (GAP,) + (_AZ,) * letters + (_D1,) + (_D,) * (digits - 1)
                     out.append(Format(f"{town}-{letters}-{digits}{suffix}", slots + ((suffix,) if suffix else ()),
-                                      ("white",), ("one row", "two rows")))
+                                      ("white",), ("one row", "two rows"), share=0.1 if suffix else 1.0))
     return tuple(out)
 
 
@@ -47,7 +47,7 @@ class Germany(GappedProfile):
 
 DE = Germany(
     code="de", name="German", vocab=tuple(_TOWN + _D + GAP), formats=_formats(),
-    layouts=(Layout("one row", 520, 110), Layout("two rows", 340, 200, rows=2)),
+    layouts=(Layout("one row", 520, 110, share=0.85), Layout("two rows", 340, 200, rows=2, share=0.15)),
     styles=(Style("white", (245, 245, 245), (15, 15, 15)),),
     aspect_range=(0.9, 9.0), example="B-AB 1234",
     key_help="Type the gap after the town code, for example B-AB 1234.",

@@ -1,0 +1,35 @@
+{
+  "openimages": {
+    "n": 96,
+    "found": 96,
+    "plate_accuracy": 0.9479,
+    "ci95": [
+      0.8838,
+      0.9776
+    ],
+    "right_except_gap": 0,
+    "char_accuracy": 0.9881
+  },
+  "zenodo": {
+    "n": 42,
+    "found": 42,
+    "plate_accuracy": 0.9524,
+    "ci95": [
+      0.8421,
+      0.9868
+    ],
+    "right_except_gap": 0,
+    "char_accuracy": 0.9821
+  },
+  "all": {
+    "n": 138,
+    "found": 138,
+    "plate_accuracy": 0.9493,
+    "ci95": [
+      0.899,
+      0.9752
+    ],
+    "right_except_gap": 0,
+    "char_accuracy": 0.9863
+  }
+}
