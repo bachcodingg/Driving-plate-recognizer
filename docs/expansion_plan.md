@@ -140,7 +140,9 @@ To budget: photo purchase or capture, labelling, GPU time, one legal check per c
 2. ~~Ask a car park for permission to photograph.~~ Decided: public datasets instead.
 3. ~~Motorbikes in Vietnam.~~ Decided: later.
 4. ~~Phase 1, which needs no new data.~~ Done.
-5. **Me:** train a first German recognizer on synthetic plates and test it on the Zenodo plates. The generator exists.
+5. ~~Train a first German recognizer on synthetic plates and test it on real ones.~~ Done, see section 10.
+6. **Me:** connect the new detector to the gate for Germany, and collect harder German plates.
+7. **You:** have a second person check the German labels.
 
 ## 9. Phase 1: what was built (2026-12-31)
 
@@ -166,7 +168,19 @@ To budget: photo purchase or capture, labelling, GPU time, one legal check per c
 - Vietnamese and US sizes, letters and colours come from secondary sources. Check them against QCVN 08:2024 and the state's rules before training.
 - German plates of authorities, the army, diplomats, seasonal and red dealer plates have no format yet. They go to review.
 - US number formats differ by state; for now any 2 to 8 letters or digits are accepted.
-- The generator uses a free stand-in font. An official plate font needs a rights check first.
+- The generator uses a free stand-in font. Germany now has a copy of its real typeface (section 10).
+
+## 10. Phase 2, first three weeks: Germany (2026-12-31)
+
+| Planned | State |
+|---|---|
+| Real photos | 8,157 openly licensed street photos with plates; 199 German plates labelled |
+| New detector with "no plate" | Built and measured; not connected to the gate yet |
+| Recognizer with the gap | First version, trained on drawn plates only: 131 of 138 real test plates right (94.9%, interval 89.9 to 97.5%) |
+| E and H plates, two rows | Drawn in training; too few real ones to measure |
+| Pilot in shadow mode | Needs a site |
+
+The release gate is **not** met and cannot be with 138 plates. Results, limits and next steps: [`germany.md`](germany.md). The risk "synthetic training does not carry over to real photos" has become smaller: it does for clear photos.
 
 ## Sources
 

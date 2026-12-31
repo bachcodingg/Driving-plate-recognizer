@@ -1,6 +1,6 @@
 """Download the openly licensed photos used for Germany, with their licences and authors.
 
-    python scripts/fetch_open_data.py openimages     # about 2.9 GB of traffic for the lists, 2 GB of photos kept
+    python scripts/fetch_open_data.py openimages     # 5.5 GB of traffic, 2.5 GB on disk
     python scripts/fetch_open_data.py zenodo         # 3 MB
     python scripts/fetch_open_data.py font           # the German plate typeface, 0.1 MB
 
