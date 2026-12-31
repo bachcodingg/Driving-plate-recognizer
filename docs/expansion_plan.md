@@ -1,12 +1,20 @@
 # Expansion plan: Germany, Vietnam and the USA
 
-Written 2026-12-31. Status: **phase 1 (country profiles) is built**, see section 9; everything after it is still a proposal. Durations are planning estimates for one developer, not measurements.
+Written 2026-12-31. Status: **phase 1 (country profiles) is built**, see section 9; phase 2 (Germany) has started. Durations are planning estimates for one developer, not measurements.
+
+## Decisions (2026-12-31)
+
+- **Order:** Germany, then Vietnam, then the USA.
+- **Photos:** no car park is available for own photos, so real photos come from openly licensed public datasets, as with CCPD for China.
+- **Vietnam:** the first release is for cars. Motorbikes come later.
+
+What the second decision costs: public photos can train and test the models, but they do not replace the two weeks of shadow mode at a real site. Without a site, a country can reach "measured on public photos", not "released".
 
 ## 1. Recommendation
 
 1. **Build country support once** (3 weeks): move everything China-specific into a country profile.
-2. **Germany first** (about 10 weeks). One main layout, one official font, at most 8 characters, and we can photograph and pilot here.
-3. **Vietnam second** (about 10 weeks). Needs two-row plates and motorbikes. Partner with a site there.
+2. **Germany first** (about 10 weeks). One main layout, one official font, at most 8 characters, and a pilot here is easiest to reach.
+3. **Vietnam second** (about 10 weeks). Cars first; two-row plates are needed, motorbikes are not. Partner with a site there.
 4. **USA last, one state at a time** (about 12 weeks for the first). Every state has its own designs, and the state is part of the plate's identity.
 
 **The bottleneck is legally usable photos, not code.** We found no public dataset that is large, labelled and cleared for commercial use for any of the three countries. Start collecting data before writing model code.
@@ -90,7 +98,7 @@ The US state is read by a small classifier on the whole plate. Low confidence in
 | **0. Decide** | 1 to 2 | Legal check per country; vendor quotes; data permissions; one interested site per country | A legal way to get data for at least one country. **Otherwise stop here.** |
 | **1. Country profiles** | 3 to 5 | Refactoring from section 4, database migration, synthetic generator | China unchanged; all tests pass |
 | **2. Germany** | 6 to 15 | Capture and label; new detector; recognizer with gap; E and H plates; two-row; pilot in shadow mode | Release gate below |
-| **3. Vietnam** | 16 to 25 | Two-row cars, then motorbikes; old and new formats; yellow and blue plates | Release gate; motorbikes measured separately |
+| **3. Vietnam** | 16 to 25 | Cars, one-row and two-row plates; old and new formats; yellow and blue plates. Motorbikes later | Release gate |
 | **4. USA, first state** | 26 to 37 | State classifier; most common designs; neighbouring states; rear-only cameras | Release gate, plus state accuracy |
 | Each further state | 3 to 4 each | Data, calibration, holdout | Release gate |
 
@@ -128,9 +136,9 @@ To budget: photo purchase or capture, labelling, GPU time, one legal check per c
 
 ## 8. Next steps
 
-1. **You:** confirm the order Germany, Vietnam, USA, or name the country where you already have a possible customer. A real customer outweighs the technical order.
-2. **You:** ask one car park near you for written permission to photograph.
-3. **You:** decide on motorbikes in Vietnam: in the first release or later.
+1. ~~Confirm the order of the countries.~~ Decided: Germany, Vietnam, USA.
+2. ~~Ask a car park for permission to photograph.~~ Decided: public datasets instead.
+3. ~~Motorbikes in Vietnam.~~ Decided: later.
 4. ~~Phase 1, which needs no new data.~~ Done.
 5. **Me:** train a first German recognizer on synthetic plates and test it on the Zenodo plates. The generator exists.
 
