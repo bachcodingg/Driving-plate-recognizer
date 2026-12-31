@@ -1,6 +1,6 @@
 # Germany: first results
 
-Measured 2026-12-31. **This is a preview, not a release.** The gate still refuses to start with `PLATE_COUNTRY=de`.
+Measured 2026-12-31. **** The gate still refuses to start with `PLATE_COUNTRY=de`.
 
 ## Result
 
