@@ -36,6 +36,7 @@ class Format:
     slots: tuple[str, ...]
     styles: tuple[str, ...]           # names of the Style entries it is printed in
     layouts: tuple[str, ...]          # names of the Layout entries it is printed on
+    share: float = 1.0                # how often the synthetic generator uses it
 
     def matches(self, text: str) -> bool:
         return len(text) == len(self.slots) and all(c in s for c, s in zip(text, self.slots))
@@ -47,6 +48,7 @@ class Layout:
     width_mm: int
     height_mm: int
     rows: int = 1
+    share: float = 1.0                # how often the synthetic generator uses it
 
     @property
     def aspect(self) -> float:
@@ -156,8 +158,14 @@ class CountryProfile:
 
     def sample(self, rng: np.random.Generator) -> tuple[str, Format]:
         """A random valid key and its format, for synthetic plates."""
-        f = self.formats[int(rng.integers(len(self.formats)))]
+        f = pick(self.formats, rng)
         return "".join(str(rng.choice(list(s))) for s in f.slots), f
+
+
+def pick(options, rng: np.random.Generator):
+    """One of the options, weighted by their `share`."""
+    share = np.array([o.share for o in options])
+    return options[int(rng.choice(len(options), p=share / share.sum()))]
 
 
 @dataclass(frozen=True)

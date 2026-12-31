@@ -3,9 +3,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.countries import DE, PROFILES
+from src.countries import DE, PROFILES, US
 from src.data.dataset import PlateDataset, collate_plates, load_image
-from src.data.plate_generator import default_font, generate, make_one
+from src.data.plate_generator import default_fonts, generate, make_one
 from src.data.warp import corners_from_row, crop_for_reading
 from src.utils.config import load_config
 from src.utils.fonts import DEFAULT_FONT
@@ -31,7 +31,7 @@ def test_generated_set_is_consistent(code, tmp_path):
         assert crop_for_reading(img, quad, (48, 160), p).std() > 3            # something is printed there
     keys = [set(d["region"] + d["text"]) for d in a.values()]
     assert not keys[0] & keys[1]                                              # split by plate, not by photo
-    make_one(5, code, tmp_path / "b", str(default_font(p)), 1, 0.3)           # same seed, any worker: same image
+    make_one(5, code, tmp_path / "b", default_fonts(p), 1, 0.3)           # same seed, any worker: same image
     name = "images/0000/0000005.jpg"
     assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
     with pytest.raises(SystemExit, match="already has images"):
@@ -41,7 +41,8 @@ def test_generated_set_is_consistent(code, tmp_path):
 def test_font_without_a_character_is_refused():
     from src.data.plate_generator import _glyph
 
-    font = str(default_font(DE))
+    font = default_fonts(US)[0]
+    assert _glyph(font, "1", 20, 40).shape[1] <= 20 == _glyph(font, "M", 20, 40).shape[1]
     assert _glyph(font, "Ü", 20, 40).max() == 255 and _glyph(font, "Đ", 20, 40).max() == 255
     with pytest.raises(ValueError, match="no character"):
         _glyph(font, "皖", 20, 40)
