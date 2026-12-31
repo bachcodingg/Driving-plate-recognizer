@@ -17,7 +17,23 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from .gate import REVIEW, normalize_plate
+from .countries import DEFAULT, GAP, CountryProfile
+from .countries.base import SEPARATORS
+from .gate import REVIEW
+
+SCHEMA_VERSION = 2      # PRAGMA user_version. 1.0.0-rc2 and older: no country columns, version 0
+
+ALLOWLIST_TABLE = """
+CREATE TABLE IF NOT EXISTS allowlist (
+    country TEXT NOT NULL,
+    plate TEXT NOT NULL,
+    region TEXT,
+    label TEXT,
+    valid_from TEXT,
+    valid_until TEXT,
+    created_ts TEXT NOT NULL,
+    PRIMARY KEY (country, plate)
+)"""
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -39,18 +55,13 @@ CREATE TABLE IF NOT EXISTS events (
     final_plate TEXT,                  -- plate after operator correction (training label)
     operator TEXT,
     resolved_ts TEXT,
-    note TEXT
+    note TEXT,
+    country TEXT NOT NULL DEFAULT 'cn',
+    region TEXT                        -- province, town or US state of the plate, NULL if it is not a valid plate
 );
 CREATE INDEX IF NOT EXISTS ix_events_ts ON events(ts);
 CREATE INDEX IF NOT EXISTS ix_events_plate ON events(plate);
 CREATE INDEX IF NOT EXISTS ix_events_status ON events(status);
-CREATE TABLE IF NOT EXISTS allowlist (
-    plate TEXT PRIMARY KEY,
-    label TEXT,
-    valid_from TEXT,
-    valid_until TEXT,
-    created_ts TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL,
@@ -62,7 +73,11 @@ CREATE TABLE IF NOT EXISTS audit (
 
 EVENT_COLUMNS = ("id", "ts", "lane", "plate", "confidence", "decision", "reason", "matched", "model_b", "frames",
                  "latency_ms", "model_version", "status", "final_action", "final_plate", "operator", "resolved_ts",
-                 "note")
+                 "note", "country", "region")
+
+
+class StoreError(RuntimeError):
+    pass
 
 
 def now_utc() -> datetime:
@@ -74,8 +89,9 @@ def iso(dt: datetime) -> str:
 
 
 class Store:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, profile: CountryProfile = DEFAULT):
         self.path = str(path)
+        self.profile = profile
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
@@ -86,7 +102,38 @@ class Store:
             self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.execute("PRAGMA secure_delete=ON")   # overwrite deleted plates and crops on disk
-        self._conn.executescript(SCHEMA)
+        try:
+            with self._tx() as c:
+                self._migrate(c)
+        except Exception:
+            self._conn.close()
+            raise
+
+    def _migrate(self, c: sqlite3.Connection) -> None:
+        """Create the tables, or bring those of an older release up to date. One transaction: after a
+        crash the old database is still there, and a second process waits and then finds the work done."""
+        version = c.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise StoreError(f"{self.path} was written by a newer release (schema {version}, this one knows "
+                             f"{SCHEMA_VERSION}): install that release again or restore a backup")
+        if version == SCHEMA_VERSION:
+            return
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone():
+            # every database without a version comes from the China-only releases
+            c.create_function("cn_region", 1, DEFAULT.region)
+            c.execute("ALTER TABLE events ADD COLUMN country TEXT NOT NULL DEFAULT 'cn'")
+            c.execute("ALTER TABLE events ADD COLUMN region TEXT")
+            c.execute("UPDATE events SET region = cn_region(COALESCE(final_plate, plate))")
+            c.execute("ALTER TABLE allowlist RENAME TO allowlist_old")
+            c.execute(ALLOWLIST_TABLE)
+            c.execute("INSERT INTO allowlist (country, plate, region, label, valid_from, valid_until, created_ts) "
+                      "SELECT 'cn', plate, cn_region(plate), label, valid_from, valid_until, created_ts "
+                      "FROM allowlist_old")
+            c.execute("DROP TABLE allowlist_old")
+        for statement in (*SCHEMA.split(";"), ALLOWLIST_TABLE):
+            if statement.strip():
+                c.execute(statement)
+        c.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     @contextmanager
     def _tx(self):
@@ -126,10 +173,12 @@ class Store:
         with self._tx() as c:
             cur = c.execute(
                 "INSERT INTO events (ts, lane, plate, confidence, decision, reason, matched, model_b, frames, "
-                "latency_ms, model_version, crop, status, final_action) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "latency_ms, model_version, crop, status, final_action, country, region) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (iso(now_utc()), lane, result["plate"], result["confidence"], result["decision"], result["reason"],
                  result.get("matched_plate"), result.get("model_b"), result.get("frames"), result.get("latency_ms"),
-                 result.get("model_version"), crop_jpeg, status, None if status == "pending" else result["decision"]))
+                 result.get("model_version"), crop_jpeg, status, None if status == "pending" else result["decision"],
+                 self.profile.code, self.profile.region(result["plate"])))
             return int(cur.lastrowid)
 
     def get_event(self, event_id: int, with_crop: bool = False) -> dict | None:
@@ -146,8 +195,10 @@ class Store:
                     limit: int = 100, offset: int = 0) -> list[dict]:
         where, args = [], []
         if plate:
-            where.append("(plate LIKE ? OR final_plate LIKE ?)")
-            p = f"%{normalize_plate(plate)}%"
+            # search the bare characters, so that part of a plate is found with or without its gap
+            bare = "REPLACE(REPLACE({}, '-', ''), ':', '') LIKE ?"
+            where.append(f"({bare.format('plate')} OR {bare.format('final_plate')})")
+            p = f"%{self.profile.loose(plate)}%"
             args += [p, p]
         for col, val in (("decision", decision), ("status", status), ("lane", lane)):
             if val:
@@ -180,10 +231,10 @@ class Store:
             row = c.execute("SELECT id, plate, status FROM events WHERE id = ?", (event_id,)).fetchone()
             if row is None:
                 raise KeyError(event_id)
-            final_plate = normalize_plate(plate) if plate else row["plate"]
+            final_plate = self.profile.normalize(plate) if plate else row["plate"]
             c.execute("UPDATE events SET status='resolved', final_action=?, final_plate=?, operator=?, "
-                      "resolved_ts=?, note=? WHERE id=?",
-                      (action, final_plate, operator, iso(now_utc()), note, event_id))
+                      "resolved_ts=?, note=?, region=? WHERE id=?",
+                      (action, final_plate, operator, iso(now_utc()), note, self.profile.region(final_plate), event_id))
             self.audit(operator, "resolve_event", {"event": event_id, "action": action, "plate": final_plate,
                                                    "read_as": row["plate"], "was": row["status"]}, conn=c)
         return self.get_event(event_id)
@@ -191,7 +242,8 @@ class Store:
     def labelled_examples(self, limit: int = 10000) -> list[dict]:
         """Operator-confirmed plates with their crops: the active-learning training set."""
         rows = self._query("SELECT id, plate, final_plate, crop FROM events WHERE status='resolved' "
-                           "AND crop IS NOT NULL AND final_plate IS NOT NULL ORDER BY id DESC LIMIT ?", (limit,))
+                           "AND crop IS NOT NULL AND final_plate IS NOT NULL AND country = ? ORDER BY id DESC LIMIT ?",
+                           (self.profile.code, limit))
         return [dict(r) for r in rows]
 
     def stats(self, since: str | None = None) -> dict:
@@ -211,7 +263,8 @@ class Store:
 
     # ------------------------------------------------------------------ allowlist
     def allowlist(self, include_expired: bool = True) -> list[dict]:
-        rows = [dict(r) for r in self._query("SELECT * FROM allowlist ORDER BY plate")]
+        rows = [dict(r) for r in self._query("SELECT * FROM allowlist WHERE country = ? ORDER BY plate",
+                                                 (self.profile.code,))]
         if include_expired:
             return rows
         return [r for r in rows if _active(r)]
@@ -221,9 +274,7 @@ class Store:
 
     def upsert_plate(self, plate: str, actor: str, label: str = "", valid_from: str | None = None,
                      valid_until: str | None = None) -> dict:
-        p = normalize_plate(plate)
-        if not p:
-            raise ValueError("empty plate")
+        p = self.profile.check_key(plate)
         for name, ts in (("valid_from", valid_from), ("valid_until", valid_until)):
             if ts:
                 try:
@@ -231,37 +282,51 @@ class Store:
                 except (ValueError, OverflowError):  # an unreadable end date would otherwise never expire
                     raise ValueError(f"{name} must be an ISO date or time, for example 2027-01-31") from None
         with self._tx() as c:
-            c.execute("INSERT INTO allowlist (plate, label, valid_from, valid_until, created_ts) VALUES (?,?,?,?,?) "
-                      "ON CONFLICT(plate) DO UPDATE SET label=excluded.label, valid_from=excluded.valid_from, "
+            c.execute("INSERT INTO allowlist (country, plate, region, label, valid_from, valid_until, created_ts) "
+                      "VALUES (?,?,?,?,?,?,?) "
+                      "ON CONFLICT(country, plate) DO UPDATE SET label=excluded.label, valid_from=excluded.valid_from, "
                       "valid_until=excluded.valid_until",
-                      (p, label, valid_from, valid_until, iso(now_utc())))
+                      (self.profile.code, p, self.profile.region(p), label, valid_from, valid_until, iso(now_utc())))
             self.audit(actor, "allowlist_upsert", {"plate": p, "label": label, "valid_from": valid_from,
                                                    "valid_until": valid_until}, conn=c)
         return {"plate": p, "label": label, "valid_from": valid_from, "valid_until": valid_until}
 
     def remove_plate(self, plate: str, actor: str) -> bool:
-        p = normalize_plate(plate)
+        p = self.profile.normalize(plate)
         with self._tx() as c:
-            n = c.execute("DELETE FROM allowlist WHERE plate = ?", (p,)).rowcount
+            n = c.execute("DELETE FROM allowlist WHERE country = ? AND plate = ?", (self.profile.code, p)).rowcount
             if n:
                 self.audit(actor, "allowlist_remove", {"plate": p}, conn=c)
         return bool(n)
 
     def replace_allowlist(self, plates: set[str], actor: str) -> int:
+        plates = {self.profile.check_key(p) for p in plates}      # all or nothing: one bad plate changes nothing
         with self._tx() as c:
-            c.execute("DELETE FROM allowlist")
+            c.execute("DELETE FROM allowlist WHERE country = ?", (self.profile.code,))
             for p in sorted(plates):
-                c.execute("INSERT INTO allowlist (plate, label, created_ts) VALUES (?, '', ?)", (p, iso(now_utc())))
+                c.execute("INSERT INTO allowlist (country, plate, region, label, created_ts) VALUES (?, ?, ?, '', ?)",
+                          (self.profile.code, p, self.profile.region(p), iso(now_utc())))
             self.audit(actor, "allowlist_replace", {"count": len(plates)}, conn=c)
         return len(plates)
 
     # ------------------------------------------------------------------ retention
     def erase_plate(self, plate: str, actor: str, include_allowlist: bool = False) -> dict:
         """Delete all events of a plate and mask it wherever else it is mentioned. The audit entry
-        records that an erasure happened and how much was deleted, not which plate."""
-        p = normalize_plate(plate)
+        records that an erasure happened and how much was deleted, not which plate.
+
+        Where the gap or state belongs to the plate, reads that lack it could be this car or another one.
+        They are kept, and `similar_events` lists them for a person to check."""
+        p = self.profile.normalize(plate)
         if not p:
             raise ValueError("empty plate")
+        similar = None
+        if self.profile.strict_keys:
+            rows = self._query("SELECT id, plate, final_plate FROM events")
+            exact = {r["id"] for r in rows if p in (r["plate"], r["final_plate"])}
+            similar = [r["id"] for r in rows if r["id"] not in exact and
+                       any(x and self.profile.confusable(x, p) for x in (r["plate"], r["final_plate"]))]
+            if not exact:
+                self.profile.check_key(p)      # a mistyped plate must not look like a finished erasure
         mask = "[erased]"
         with self._tx() as c:
             n = c.execute("DELETE FROM events WHERE plate = ? OR final_plate = ?", (p, p)).rowcount
@@ -284,7 +349,8 @@ class Store:
                               (json.dumps(new, ensure_ascii=False), row["id"]))
             out = {"events_deleted": n, "allowlist_deleted": listed}
             self.audit(actor, "erase_plate", out, conn=c)
-        return out | {"traces_removed": self._rebuild_file()}
+        out |= {"traces_removed": self._rebuild_file()}
+        return out if similar is None else out | {"similar_events": similar}
 
     def purge(self, retention_days: int, actor: str = "system", audit_days: int | None = None) -> int:
         cutoff = iso(now_utc() - timedelta(days=retention_days))
@@ -318,8 +384,11 @@ def _mask(text: str | None, plate: str, mask: str) -> str | None:
     of a longer plate."""
     if not text:
         return text
-    body = r"[\s·•\-_.]*".join(map(re.escape, plate))
-    return re.sub(rf"(?<![A-Za-z0-9]){body}(?![A-Za-z0-9])", mask, text, flags=re.IGNORECASE)
+    # a gap or a state colon must be there in the text too: without it, the text may mean another car
+    parts = [rf"[{SEPARATORS}]*".join(map(re.escape, part)) for part in re.split(f"[{GAP}:]", plate)]
+    body = (r"\s*:\s*" if ":" in plate else rf"[{SEPARATORS}]+").join(parts)
+    word = "A-Za-z0-9ÄÖÜäöüĐđ"
+    return re.sub(rf"(?<![{word}]){body}(?![{word}])", mask, text, flags=re.IGNORECASE)
 
 
 def _active(row: dict, at: datetime | None = None) -> bool:

@@ -20,13 +20,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from src.gate import valid_format  # noqa: E402
+from src.countries import get_profile  # noqa: E402
 from src.settings import get_settings  # noqa: E402
 from src.store import Store  # noqa: E402
 
 
-def export(db: Path, out: Path) -> int:
-    store = Store(db)
+def export(db: Path, out: Path, country: str = "cn") -> int:
+    store = Store(db, get_profile(country))
     out.mkdir(parents=True, exist_ok=True)
     labels = out / "labels.csv"
     known = set()
@@ -40,7 +40,7 @@ def export(db: Path, out: Path) -> int:
             w.writerow(["path", "text", "read_as", "event_id"])
         for e in store.labelled_examples():
             name = f"{e['id']}.jpg"
-            if name in known or not valid_format(e["final_plate"]):
+            if name in known or not store.profile.valid(e["final_plate"]):
                 continue
             (out / name).write_bytes(e["crop"])
             w.writerow([name, e["final_plate"], e["plate"], e["id"]])
@@ -53,7 +53,7 @@ def main() -> None:
     ap.add_argument("--db", type=Path, default=get_settings().db_path)
     ap.add_argument("--out", type=Path, default=ROOT / "data" / "reviews")
     a = ap.parse_args()
-    print(f"exported {export(a.db, a.out)} new examples to {a.out}")
+    print(f"exported {export(a.db, a.out, get_settings().country)} new examples to {a.out}")
 
 
 if __name__ == "__main__":
