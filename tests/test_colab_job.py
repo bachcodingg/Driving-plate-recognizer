@@ -22,8 +22,9 @@ spec.loader.exec_module(job)
 
 @pytest.fixture
 def drive(tmp_path):
-    for f in ("models/detector.pt", "models/crnn_de.pt", "private/labels.csv", "private/china_reference.csv"):
-        (tmp_path / f).parent.mkdir(exist_ok=True)
+    for f in ("models/detector.pt", "models/crnn_de.pt", "private/labels.csv", "private/china_reference.csv",
+              "models/release_de/manifest.json"):
+        (tmp_path / f).parent.mkdir(exist_ok=True, parents=True)
         (tmp_path / f).write_text("old")
     return tmp_path
 
