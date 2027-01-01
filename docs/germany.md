@@ -58,7 +58,7 @@ The whole gate on the 60 development photos, where it has to choose the plate it
 | Plates painted over: still taken for a plate | 3 |
 | Plates painted over: read as a registered plate | 0 |
 
-About 0.4 seconds per photo on the development laptop. These photos were also used to try things out, so this shows that the chain works, not how good it is. **Every read still goes to review**, because there is no confidence threshold yet (week 14).
+About 0.4 seconds per photo on the development laptop. **These numbers are too good:** the detector was trained on these very photos, so "0 not found" says little, and the reader was tried out on them. They show that the chain works, not how good it is. The 138 test plates are from other photos. **Every read still goes to review**, because there is no confidence threshold yet (week 14).
 
 Try it, with the two trained models at hand:
 
