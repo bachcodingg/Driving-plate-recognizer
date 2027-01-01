@@ -19,6 +19,7 @@ from .data.dataset import to_tensor
 from .data.warp import bbox_from_corners, crop_for_reading, denormalize_corners
 from .models.crnn import CRNN, MultiHeadRecognizer
 from .models.decode import Decoded, decode_batch
+from .models.detector import load_detector
 from .models.hog_svm import HOGSVMRecognizer
 from .models.hsv_localizer import localize_hsv
 from .models.locnet import LocNet
@@ -87,6 +88,8 @@ class PlateReader:
         self.beam_width = cfg["crnn"]["beam_width"]
 
         self.locnet = load_locnet(wd / "locnet.pt", self.device) if (wd / "locnet.pt").exists() else None
+        # finds any number of plates or none; a release has either this or LocNet
+        self.detector = load_detector(wd / "detector.pt", self.device) if (wd / "detector.pt").exists() else None
         self.crnn, self.crnn_head = (load_recognizer(wd / "crnn.pt", self.device, profile)
                                      if (wd / "crnn.pt").exists() else (None, "ctc"))
         self.plate_lengths = plate_lengths(wd / "crnn.pt", profile) if self.crnn is not None else None
@@ -95,12 +98,15 @@ class PlateReader:
         self.thresholds = json.loads(tpath.read_text(encoding="utf-8")) if tpath.exists() else {}
         # backend "onnx": run LocNet and the CRNN with ONNX Runtime (faster on CPU) when exported
         self.onnx = None
-        if backend == "onnx" and (wd / "crnn.onnx").exists() and (wd / "locnet.onnx").exists():
+        finder = "locnet.onnx" if self.detector is None else "detector.onnx"
+        if backend == "onnx" and (wd / "crnn.onnx").exists() and (wd / finder).exists():
             from .onnx_backend import OnnxNets
             self.onnx = OnnxNets(wd, threads)
+            if self.detector is not None:
+                self.detector = self.onnx.run_detector
         self.backend = "onnx" if self.onnx is not None else "torch"
         self.sizes_mb = {name: file_size_mb(wd / f) for name, f in
-                         [("locnet", "locnet.pt"), ("crnn", "crnn.pt"), ("svm", "hog_svm.joblib")] if (wd / f).exists()}
+                         [("locnet", "locnet.pt"), ("detector", "detector.pt"), ("crnn", "crnn.pt"), ("svm", "hog_svm.joblib")] if (wd / f).exists()}
 
     # ------------------------------------------------------------ localization
     @torch.no_grad()

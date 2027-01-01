@@ -321,7 +321,7 @@ def tab_read(ctx: dict) -> None:
     with right:
         st.markdown(decision_html(dec), unsafe_allow_html=True)
         if best is None or best.corners is None:
-            st.error("No plate found by the localizer. Try LocNet, or another frame.")
+            st.error("No plate found. Try another frame.")
             return
         chars = best.readings["crnn"].char_conf if "crnn" in best.readings else best.char_conf
         st.markdown("<div class='card'><h4>Plate read</h4>" + plate_html(res.plate, chars, LOW_CHAR_CONF, ctx["profile"])
@@ -527,7 +527,7 @@ def tab_model_card(ctx: dict) -> None:
     if ctx["profile"].code != "cn":
         released = engine.reader.manifest is not None
         st.markdown(f"This site is set to **{ctx['profile'].name}** plates. " + (
-            "" if released else "No trained release exists for them yet, so nothing can be read; allowlist and "
+            "The detector can answer \"no plate\"; with several near plates a person decides." if released else "No trained release exists for them yet, so nothing can be read; allowlist and "
                                 "event log work."))
         return
     st.markdown(
@@ -597,7 +597,7 @@ def main() -> None:
             if not user:   # development only: an installed console runs the verified release and nothing else
                 weights_dir = st.text_input("weights folder", weights_dir, key="weights_dir")
             engine, weights_warning = get_engine(weights_dir, s.country)
-            options = (["LocNet (CNN)"] if engine.reader.locnet is not None else []) + ["Classical (HSV)"]
+            options = ["Plate detector (CNN)"] if engine.reader.detector is not None else (["LocNet (CNN)"] if engine.reader.locnet is not None else []) + ["Classical (HSV)"]
             loc_choice = st.radio("localization", options, key="localizer")
             decoding = st.radio("CRNN decoding", ["beam (grammar)", "greedy"], key="decoding")
             tta = st.toggle("Test-time augmentation", value=s.tta, key="tta",
@@ -625,7 +625,7 @@ def main() -> None:
 
     store = get_store(str(s.db_path), s.country)
     ctx = {"engine": engine, "profile": engine.profile, "store": store, "cfg": engine.cfg, "allowlist": store.active_plates(),
-           "localizer": "locnet" if loc_choice.startswith("LocNet") else "hsv",
+           "localizer": "hsv" if loc_choice.startswith("Classical") else "locnet",
            "decoding": "beam" if decoding.startswith("beam") else "greedy", "tta": tta, "min_conf": min_conf,
            "engineer": engineer, "operator": operator, "lane": lane.strip() or "default",
            "store_crops": s.store_crops, "max_frames": s.max_frames}

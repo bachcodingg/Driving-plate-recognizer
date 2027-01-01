@@ -1,18 +1,21 @@
 # Heavy work on Google Colab: weeks 9 to 18
 
-Training fills the memory of the PC, so it runs on Colab. The PC is only for editing and small tests. The notebook is [`notebooks/colab_training.ipynb`](../notebooks/colab_training.ipynb).
+Training fills the memory of the PC, so it runs on Colab. The PC is only for editing and small tests. There are two notebooks:
+
+- **[Weeks 9 to 18](https://colab.research.google.com/github/bachcodingg/Driving-plate-recognizer/blob/main/notebooks/colab_weeks_9_to_18.ipynb): use this one.** Choose the week, then **Run all**.
+- [Single jobs](https://colab.research.google.com/github/bachcodingg/Driving-plate-recognizer/blob/main/notebooks/colab_training.ipynb): the setup check, and every job on its own.
 
 ## Set up once (about 10 minutes)
 
 1. On the PC, open the folder `build/colab_upload`. It holds one folder, `plate-recognizer` (29 MB).
 2. Open [Google Drive](https://drive.google.com) and drag the folder `plate-recognizer` into **My Drive**. Do not share it: `private/` names real cars.
-3. Open the [notebook in Colab](https://colab.research.google.com/github/bachcodingg/Driving-plate-recognizer/blob/main/notebooks/colab_training.ipynb).
+3. Open the notebook **Single jobs** (link above).
 4. **Runtime > Change runtime type > T4 GPU**.
 5. Leave the job on `check` and choose **Runtime > Run all**. Allow access to Drive.
 
-At the end `check` says "Setup works" and how many hours the reader training takes on that machine.
+At the end `check` says "Setup works" and how many hours the reader training takes on that machine. First result on free Colab, 2027-01-01: about 0.7 seconds per step, so about 3 hours for `reader-de` and 45 minutes for `finetune-de`, plus downloads and measuring.
 
-## Every time
+## Single jobs
 
 Choose the job, give a new training a new `RUN_NAME`, then **Run all**. If Colab disconnects, run it again with the **same** settings: training continues from its last save, at most 1,000 steps back.
 
@@ -24,7 +27,10 @@ Choose the job, give a new training a new `RUN_NAME`, then **Run all**. If Colab
 | `reader-de` | Trains the German reader on drawn plates | yes |
 | `finetune-de` | Trains the German reader further with real plates of the group `train`, then measures it | yes |
 | `measure-de` | Measures the current German models, or those of `OTHER_RUN`, on the development plates | no |
-| `final-de` | The one final German measurement on the group `final`. Works once | no |
+| `find-de` | Finds plates that may be German, for the labelling form | yes |
+| `labels-de` | Adds the answers of the form to `labels.csv` | no |
+| `threshold-de` | Builds the German release and sets its confidence limit, if enough plates support one | no |
+| `final-de` | The one final German measurement on the group `final`. Works once, and only with a limit | no |
 | `reader-vn` | Trains the Vietnamese reader on drawn car plates | yes |
 | `keep` | Uses the model of `OTHER_RUN` from now on. The old one stays on Drive as a backup | no |
 
@@ -32,26 +38,30 @@ A finished training never replaces a model by itself. Compare first (`measure-de
 
 ## The ten weeks
 
-| Week | Work | On Colab | From you |
-|---|---|---|---|
-| 9 | Connect the detector and "no plate" to the gate, for Germany only | `check`, then `china` | Set up Drive |
-| 10 to 11 | Find harder German plates: dark, dirty, tilted, seasonal. Label them as `train`, `dev` and `final` | none | A person checks the labels |
-| 12 | Train the detector again with what week 9 showed | `detector`, `measure-de`, `keep` | |
-| 13 | Train the reader with real plates | `finetune-de`, `keep` | |
-| 14 | Set the confidence limit on real plates, then measure once | `final-de`, `china` | Agree that nothing changes any more |
-| 15 | Reserve; two weeks of shadow mode can start | none | A site |
-| 16 | Vietnam: official sizes and letters, search for openly licensed photos | none | Agree to downloads |
-| 17 | First Vietnamese reader, cars only | `reader-vn` | |
-| 18 | Measure on real Vietnamese plates, if photos were found | to be added | A person checks the labels |
+| Week | Colab does | You do |
+|---|---|---|
+| 9 | Checks all 7,600 Chinese reads against the release | Send the result |
+| 10 | Finds up to 1,000 plates that may be German | In the form: click the German ones, then type them |
+| 11 | Nothing new | Finish the form, also the 199 old labels to check |
+| 12 | Adds your labels, trains the detector, measures before and after | Decide: `USE_NEW_MODEL` |
+| 13 | Trains the reader with your plates, measures before and after | Decide: `USE_NEW_MODEL` |
+| 14 | Checks China again, builds the release, sets the confidence limit | If there is a limit: `FINAL_TEST`, once |
+| 15 | Nothing | Find a site for the trial |
+| 16 | Nothing: official Vietnamese sizes and a search for photos, on the PC | Agree to downloads |
+| 17 | Trains the Vietnamese reader, cars only | Only after week 16 |
+| 18 | **Not ready.** Measuring needs the photos of week 16 | |
 
-Weeks are the estimates of the [expansion plan](expansion_plan.md).
+Weeks are the estimates of the [expansion plan](expansion_plan.md). A week can be started again at any time; finished trainings are not repeated.
 
-**Still missing, so do not run these jobs yet:**
-- `finetune-de` needs plates in the group `train`, `final-de` those in the group `final`. Both come in weeks 10 and 11, and both jobs stop with a message until then.
-- `reader-vn` runs, but the Vietnamese sizes and letters are provisional until week 16.
-- The step that sets the confidence limit in week 14 is not written yet.
+## Labelling
 
-After new labels: replace `private/labels.csv` on Drive with the new `data/germany/labels.csv` from the PC.
+- Every answer is on Drive at once. Close the tab whenever you like and run the week again to go on.
+- The form does not show what the reader thinks, so that it cannot influence you.
+- In a trial on 694 photos, roughly one in ten pictures was German. Most of step 1 is looking and clicking on.
+- New plates from photos the detector is trained on are used for training only. The others go to `dev` or `final`. A car is never in two groups.
+- Your answers also correct the old labels, including those of the test. `private/label_queue/labels_before.csv` keeps the old file.
+
+**The confidence limit will probably not come from these photos.** The release rule needs at least 381 automatic decisions without a mistake on `dev`, and about as many again on `final`. The open photos hold perhaps 60 more German plates that may be used for measuring. Week 14 then says so, sets no limit and leaves the final plates unused. Several hundred photos from a real site would solve it.
 
 ## Good to know
 

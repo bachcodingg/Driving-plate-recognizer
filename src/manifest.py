@@ -12,7 +12,7 @@ from pathlib import Path
 
 MANIFEST = "manifest.json"
 MODEL_FILES = ("locnet.pt", "crnn.pt", "locnet.onnx", "crnn.onnx", "hog_svm.joblib", "thresholds.json",
-               "calibration.json")
+               "calibration.json", "detector.pt", "detector.onnx")
 
 
 class ManifestError(RuntimeError):

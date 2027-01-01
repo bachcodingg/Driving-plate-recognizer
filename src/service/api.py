@@ -297,7 +297,7 @@ def create_app(settings: Settings | None = None, engine: ReadEngine | None = Non
         m = e.reader.manifest or {}
         return {"version": e.version, "country": profile.code, "threshold": e.default_threshold(), "calibration": e.calibration,
                 "metrics": m.get("metrics", {}), "files": m.get("files", {}), "tta": s.tta,
-                "localizer": s.localizer, "backend": e.reader.backend}
+                "localizer": "detector" if e.reader.detector is not None else s.localizer, "backend": e.reader.backend}
 
     return app
 

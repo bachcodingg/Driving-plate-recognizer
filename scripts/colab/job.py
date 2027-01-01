@@ -32,6 +32,9 @@ JOBS = {
     "reader-de": "train the German reader on drawn plates",
     "finetune-de": "train the German reader further, with real plates from the group train",
     "measure-de": "measure a German reader on the development plates",
+    "find-de": "find German plates for a person to label",
+    "labels-de": "add the answers of the labelling form to the labels",
+    "threshold-de": "build the German release and set its confidence limit",
     "final-de": "the one final German measurement before a release",
     "reader-vn": "train the Vietnamese reader on drawn car plates",
     "keep": "use the model of a finished run from now on",
@@ -174,14 +177,57 @@ class Job:
         detector = self.models / "detector.pt"
         if of and (self.drive / "runs" / of / "detector.pt").exists():
             reader, detector = self.models / "crnn_de.pt", self.drive / "runs" / of / "detector.pt"
-        self.need(reader, detector, self.labels)
+        self.need(detector, self.labels, *([] if self.dry and of else [reader]))
         self.photos(labelled_only=True)
         self.measure("de", "dev", reader, detector)
 
-    def final_de(self, sure: bool) -> None:
-        mark = self.drive / "private" / "final_de_opened.json"
+    def find_de(self) -> None:
         reader, detector = self.models / "crnn_de.pt", self.models / "detector.pt"
         self.need(reader, detector, self.labels)
+        if (self.drive / "private" / "label_queue" / "queue.csv").exists():
+            print("The plates to label are on Drive already.")
+            return
+        self.photos(labelled_only=False)
+        self.sh(sys.executable, "scripts/fetch_open_data.py", "zenodo")
+        self.py("src.data.label_queue", "find", "--private", self.drive / "private", "--detector", detector,
+                "--reader", reader, *(["--limit", self.steps] if self.steps else []))
+
+    def labels_de(self) -> None:
+        if not self.dry and not (self.drive / "private" / "label_queue" / "answers.csv").exists():
+            raise SystemExit("Nothing has been labelled yet: do weeks 10 and 11 first.")
+        self.py("src.data.label_queue", "apply", "--private", self.drive / "private")
+
+    def threshold_de(self) -> None:
+        """The release is put on Drive only if enough plates support a limit."""
+        reader, detector = self.models / "crnn_de.pt", self.models / "detector.pt"
+        self.need(reader, detector, self.labels)
+        self.photos(labelled_only=True)
+        work = Path(os.environ.get("TMPDIR", "/tmp")) / f"release-{os.getpid()}"
+        result = self.run_dir / "threshold.json"
+        build = (sys.executable, "scripts/build_release.py", "--country", "de", "--reader", reader, "--detector", detector)
+        self.sh(*build, "--version", "0.2.0-preview", "--out", work / "preview")
+        self.py("src.eval.gate_threshold", "set", "--release", work / "preview", "--country", "de", "--labels", self.labels,
+                "--out", result)
+        if self.dry:
+            return
+        if json.loads(result.read_text(encoding="utf-8"))["threshold"] is None:
+            print("\nNo limit could be set, so the gate keeps sending everything to review and the final plates stay "
+                  "unused. More German plates are needed.")
+            return
+        self.sh(*build, "--version", "0.2.0", "--calibration", result, "--out", work / "release")
+        target = self.models / "release_de"
+        if target.exists():
+            target.rename(target.with_name(f"release_de_old_{int(time.time())}"))
+        shutil.copytree(work / "release", target)
+        print("\nThe release with its limit is in models/release_de.")
+
+    def final_de(self, sure: bool) -> None:
+        mark = self.drive / "private" / "final_de_opened.json"
+        release = self.models / "release_de"
+        self.need(self.labels)
+        if not (release / "manifest.json").exists():
+            raise SystemExit("There is no German release with a confidence limit yet (week 14), so the final plates "
+                             "stay unused.")
         if mark.exists():
             raise SystemExit(f"The final German plates were already used: {mark.read_text(encoding='utf-8')}\n"
                              "A second measurement needs new plates.")
@@ -191,7 +237,8 @@ class Job:
         self.photos(labelled_only=True)
         if not self.dry:
             mark.write_text(json.dumps({"run": self.name, "commit": commit(), "time": time.ctime()}), encoding="utf-8")
-        self.measure("de", "final", reader, detector)
+        self.py("src.eval.gate_threshold", "final", "--release", release, "--country", "de", "--labels", self.labels,
+                "--out", self.run_dir / "final.json")
 
     def keep(self, of: str | None) -> None:
         if not of:
@@ -249,6 +296,7 @@ class Job:
     def do(self, of: str | None, sure: bool) -> None:
         {"check": self.check, "china": self.china, "detector": self.detector, "finetune-de": self.finetune,
          "reader-de": lambda: self.reader("de"), "reader-vn": lambda: self.reader("vn"),
+         "find-de": self.find_de, "labels-de": self.labels_de, "threshold-de": self.threshold_de,
          "measure-de": lambda: self.measure_de(of), "final-de": lambda: self.final_de(sure)}[self.job]()
 
 
@@ -263,7 +311,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--drive", type=Path, required=True, help="the project folder on Drive")
     ap.add_argument("--name", help="name of the run (default: the job)")
     ap.add_argument("--of", help="measure-de, keep: the training run that is meant")
-    ap.add_argument("--steps", type=int, help="training steps; china: photos per condition")
+    ap.add_argument("--steps", type=int, help="training steps; china: photos per condition; find-de: new plates")
     ap.add_argument("--workers", type=int, default=max(1, min(os.cpu_count() or 2, 4)))
     ap.add_argument("--yes-final", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="only show the commands")
