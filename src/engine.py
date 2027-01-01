@@ -18,9 +18,15 @@ from pathlib import Path
 import numpy as np
 
 from .countries import DEFAULT, GAP, CountryProfile, get_profile
+from .data.warp import cuts_for_reading
 from .gate import REVIEW, GateDecision, decide, plausible_quad
+from .models.detector import detect
 from .pipeline import PlateReader, Reading
 from .utils.config import load_config
+
+# A second plate at least this wide, compared with the one that is read, may belong to the car at the barrier
+# too: a person decides. A first guess; to be set with pictures from a site.
+RIVAL_WIDTH = 0.6
 
 
 @dataclass
@@ -37,6 +43,7 @@ class FrameRead:
     rec_ms: float
     model_b: str = ""
     readings: dict = field(default_factory=dict)
+    rivals: int = 0          # other plates in the picture, about as near as this one
 
     def summary(self) -> dict:
         return {"text": self.text, "confidence": round(self.confidence, 4), "valid_format": self.valid,
@@ -146,6 +153,8 @@ class ReadEngine:
         self.weights_dir = Path(weights_dir)
         cal = self.weights_dir / "calibration.json"
         self.calibration = json.loads(cal.read_text(encoding="utf-8")) if cal.exists() else {}
+        # detections below this score are no plate: part of the release as well
+        self.detector_min_score = float(self.calibration.get("detector_min_score", 0.5))
         # second, zoomed localization pass: part of the release, because the threshold was calibrated with it
         self.loc_zoom: float | None = self.calibration.get("loc_zoom")
         m = self.reader.manifest or {}
@@ -163,6 +172,8 @@ class ReadEngine:
     def read_frame(self, image: np.ndarray, localizer: str = "locnet", decoding: str = "beam",
                    tta: bool = False, with_model_b: bool = True) -> FrameRead:
         r = self.reader
+        if r.detector is not None:
+            return self._read_detected(image, decoding, tta)
         method = localizer if (localizer != "locnet" or r.locnet is not None) else "hsv"
         corners, loc_ms = r.localize(image, method)
         if self.loc_zoom and method == "locnet":
@@ -186,14 +197,39 @@ class ReadEngine:
                          self.profile.valid(text), ok, why, corners, crop, loc_ms, rec_ms,
                          readings["svm"].text if "svm" in readings else "", readings)
 
-    def _read_crnn(self, image, corners, crop, decoding, tta) -> Reading:
+    def _read_detected(self, image: np.ndarray, decoding: str, tta: bool) -> FrameRead:
+        """One frame of a country with the plate detector. It can answer "no plate", and it can find several:
+        then the widest believable one is read, because the car at the barrier is the nearest."""
+        r = self.reader
+        t0 = time.perf_counter()
+        found = detect(r.detector, image, self.detector_min_score)
+        loc_ms = (time.perf_counter() - t0) * 1000
+        if not found:
+            return FrameRead("", 0.0, [], False, False, "no plate found", None, None, loc_ms, 0.0)
+        seen = [(d, *plausible_quad(d.corners, image.shape, self.profile), _width(d.corners)) for d in found]
+        d, ok, why, width = max(seen, key=lambda s: (s[1], s[3]))
+        rivals = sum(s[0] is not d and s[1] and s[3] >= RIVAL_WIDTH * width for s in seen)
+        if r.crnn is None:
+            return FrameRead("", 0.0, [], False, ok, why, d.corners, r.warp(image, d.corners), loc_ms, 0.0, rivals=rivals)
+        # from the side, one row can look as short as two: read both ways, keep the more confident read
+        t0 = time.perf_counter()
+        reads = []
+        for cut in cuts_for_reading(d.corners, self.profile):
+            crop = cut(image, d.corners, r.crop_size)
+            reads.append((self._read_crnn(image, d.corners, crop, decoding, tta, cut), crop))
+        best, crop = max(reads, key=lambda x: x[0].confidence)
+        text = self.profile.normalize(best.text)
+        return FrameRead(text, best.confidence, list(best.char_conf), self.profile.valid(text), ok, why, d.corners, crop,
+                         loc_ms, (time.perf_counter() - t0) * 1000, "", {"crnn": best}, rivals)
+
+    def _read_crnn(self, image, corners, crop, decoding, tta, cut=None) -> Reading:
         r = self.reader
         if not tta:
             return r.read_crnn(crop, decoding)
         # test-time augmentation: the crop plus slightly shifted / scaled quads, read in one batch
         from .models.decode import decode_batch
         t0 = time.perf_counter()
-        crops = [crop] + [r.warp(image, q) for q in _jitter_quads(corners)]
+        crops = [crop] + [cut(image, q, r.crop_size) if cut else r.warp(image, q) for q in _jitter_quads(corners)]
         lp = r.crnn_log_probs(crops)
         decoded = decode_batch(lp, "multihead" if r.crnn_head == "multihead" else decoding, r.beam_width,
                                r.plate_lengths, self.profile)
@@ -227,9 +263,17 @@ class ReadEngine:
             dec = GateDecision(REVIEW, "No plate found", "")
         else:
             dec = decide(text, accept, allowlist, plausible, self.profile)
+        if any(f.rivals for f in frames):
+            warnings.append("more than one plate in the picture")
+            if dec.action != REVIEW:
+                dec = GateDecision(REVIEW, "More than one plate in the picture", dec.plate, dec.match)
         total = (time.perf_counter() - t0) * 1000
         return ReadResult(text, conf, accept, dec, frames, best, n_exact, total, self.version, threshold, warnings,
                           self.profile.code)
+
+
+def _width(corners: np.ndarray) -> float:
+    return float(np.linalg.norm(corners[1] - corners[0]) + np.linalg.norm(corners[2] - corners[3])) / 2
 
 
 def _jitter_quads(corners: np.ndarray) -> list[np.ndarray]:

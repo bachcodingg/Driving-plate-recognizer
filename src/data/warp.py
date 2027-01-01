@@ -65,11 +65,16 @@ def crops_for_reading(image: np.ndarray, corners: np.ndarray, size: tuple[int, i
                       profile: CountryProfile) -> list[np.ndarray]:
     """Like crop_for_reading, but both cuts if the shape does not settle it: from the side, a one-row plate
     looks as short as a two-row plate. The reader then keeps the more confident of the two reads."""
+    return [cut(image, corners, size) for cut in cuts_for_reading(corners, profile)]
+
+
+def cuts_for_reading(corners: np.ndarray, profile: CountryProfile) -> list:
+    """The functions that make the crops of `crops_for_reading`."""
     rows = {x.rows for x in profile.layouts}
     aspect = quad_aspect(corners)
     if rows == {1, 2} and 1.4 < aspect < 3.6:
-        return [warp_plate(image, corners, size), warp_two_rows(image, corners, size)]
-    return [crop_for_reading(image, corners, size, profile)]
+        return [warp_plate, warp_two_rows]
+    return [warp_two_rows if profile.layout_for(aspect).rows == 2 else warp_plate]
 
 
 def expand_quad(corners: np.ndarray, margin: float) -> np.ndarray:

@@ -93,8 +93,9 @@ def _run(model: PlateDetector, img: np.ndarray, side: int, min_score: float) -> 
     sh, sw = small.shape[:2]
     canvas = np.full((-(-sh // 32) * 32, -(-sw // 32) * 32, 3), 114, np.uint8)
     canvas[:sh, :sw] = small
-    dev = next(model.parameters()).device
-    heat, quad = model(to_input(canvas)[None].to(dev))
+    x = to_input(canvas)[None]
+    # the ONNX version is a plain function, see OnnxNets.run_detector
+    heat, quad = model(x.to(next(model.parameters()).device)) if isinstance(model, nn.Module) else model(x)
     heat = heat.float().sigmoid()
     peak = (heat == F.max_pool2d(heat, 3, 1, 1)) & (heat >= min_score)
     ys, xs = np.nonzero(peak[0, 0].cpu().numpy())
@@ -121,7 +122,8 @@ def detect(model: PlateDetector, img: np.ndarray, min_score: float = 0.3, sides:
     at again in a close-up, which gives more exact corners. The photo is searched once per entry of `sides`, its
     longer side in pixels. A second, smaller one found 1.6 points more plates on 250 validation photos, within
     the noise, but also raised more false alarms."""
-    model.eval()
+    if isinstance(model, nn.Module):
+        model.eval()
     found = best_of([d for side in sides for d in _run(model, img, side, min_score)])[:limit]
     return [refine(model, img, d) for d in found] if zoom else found
 
