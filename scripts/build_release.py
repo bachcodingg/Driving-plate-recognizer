@@ -23,7 +23,7 @@ from src.onnx_backend import export  # noqa: E402
 from src.utils.config import load_config  # noqa: E402
 
 
-def build(country: str, reader: Path, detector: Path, version: str, out: Path, min_score: float,
+def build(country: str, reader: Path, detector: Path, version: str, out: Path, min_score: float | None = None,
           calibration: Path | None = None) -> dict:
     import torch
 
@@ -32,13 +32,15 @@ def build(country: str, reader: Path, detector: Path, version: str, out: Path, m
     for key in ("crop_size", "mean", "std"):
         if list(trained[key]) != list(cfg["preprocess"][key]):
             raise SystemExit(f"{reader} was trained with another {key} than config.yaml has")
+    if min_score is None:          # chosen on the validation photos at the end of the detector training
+        min_score = torch.load(detector, map_location="cpu", weights_only=True).get("val", {}).get("threshold", 0.5)
     if (out / manifest.MANIFEST).exists():
         raise SystemExit(f"{out} already holds a release. Choose another folder.")
     out.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(reader, out / "crnn.pt")
     shutil.copyfile(detector, out / "detector.pt")
     cal = json.loads(calibration.read_text(encoding="utf-8")) if calibration else {}
-    cal["detector_min_score"] = min_score
+    cal["detector_min_score"] = round(float(min_score), 4)
     (out / "calibration.json").write_text(json.dumps(cal, indent=2) + "\n", encoding="utf-8", newline="\n")
     export(out, cfg)
     notes = "" if "threshold" in cal else "Preview: no confidence threshold, every read goes to review."
@@ -54,8 +56,8 @@ def main() -> None:
     ap.add_argument("--detector", type=Path, required=True)
     ap.add_argument("--version", required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--min-score", type=float, default=0.53,
-                    help="detections below are no plate (default: chosen on the Open Images validation photos)")
+    ap.add_argument("--min-score", type=float,
+                    help="detections below are no plate (default: the value stored with the detector)")
     ap.add_argument("--calibration", type=Path, help='JSON with the "threshold" of the reader')
     a = ap.parse_args()
     m = build(a.country, a.reader, a.detector, a.version, a.out, a.min_score, a.calibration)
