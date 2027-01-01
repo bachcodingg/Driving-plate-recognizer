@@ -1,6 +1,6 @@
 # Germany: first results
 
-Measured 2026-12-31. **This is a preview, not a release.** The gate still refuses to start with `PLATE_COUNTRY=de`.
+Measured 2026-12-31. **This is a preview, not a release.** With `PLATE_COUNTRY=de` alone the gate refuses to start, because no German release is in the repository.
 
 ## Result
 
@@ -39,7 +39,36 @@ The release gate asks for 99.5% correct automatic decisions with the lower end o
 
 The last row is **not** a clean false-alarm rate: the painted patch looks like an empty plate, and Open Images counts plates blanked by the photographer as plates. A set of gate photos without any car is still needed.
 
-The detector is not connected to the gate yet. China keeps LocNet.
+## At the gate (week 9, 2027-01-01)
+
+A German release holds the detector instead of LocNet. China keeps LocNet and its reads are unchanged.
+
+- **No plate:** nothing is read, and the event goes to review as "No plate found".
+- **Several plates:** the widest one with a believable shape is read. If another is at least 60% as wide, a person decides. The 60% are a first guess.
+- **Unclear shape:** read as one row and as two; the more confident read counts.
+
+The whole gate on the 60 development photos, where it has to choose the plate itself (`reports/results/germany/gate_dev.json`):
+
+| | Photos |
+|---|---|
+| Labelled plate chosen and read completely right | 55 |
+| Labelled plate chosen, read wrong | 2 |
+| Another plate in the photo chosen (street photos with several cars) | 3 |
+| No plate found | 0 |
+| Plates painted over: still taken for a plate | 3 |
+| Plates painted over: read as a registered plate | 0 |
+
+About 0.4 seconds per photo on the development laptop. These photos were also used to try things out, so this shows that the chain works, not how good it is. **Every read still goes to review**, because there is no confidence threshold yet (week 14).
+
+Try it, with the two trained models at hand:
+
+```
+python scripts/build_release.py --country de --reader build/de/crnn.pt --detector build/detector/detector.pt \
+    --version 0.1.0-preview --out build/release/de
+# then set PLATE_COUNTRY=de, PLATE_WEIGHTS_DIR=build/release/de and a PLATE_DB_PATH of its own
+```
+
+Do not set `PLATE_MIN_CONFIDENCE` for a preview: that would let it open the gate with a limit nobody has measured.
 
 ## Data
 
@@ -70,7 +99,7 @@ The reader measured here was trained in two parts: 4,000 of 8,000 planned steps,
 ## Next
 
 1. More real German plates, including hard ones, labelled by a second person.
-2. Connect the detector and the "no plate" answer to the gate, for Germany only.
+2. Done: the detector and the "no plate" answer are connected to the gate, for Germany only.
 3. Fine-tune the reader on real plates from other cars than the test cars.
 4. Seasonal plates: 5 turned up while labelling about 200 plates, so they are not rare.
 5. Calibrate the confidence on real plates, then measure on a new, larger test set.

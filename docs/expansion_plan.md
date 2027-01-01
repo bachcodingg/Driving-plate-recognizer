@@ -175,7 +175,7 @@ To budget: photo purchase or capture, labelling, GPU time, one legal check per c
 | Planned | State |
 |---|---|
 | Real photos | 8,157 openly licensed street photos with plates; 199 German plates labelled |
-| New detector with "no plate" | Built and measured; not connected to the gate yet |
+| New detector with "no plate" | Built and measured. Connected to the German gate in week 9 |
 | Recognizer with the gap | First version, trained on drawn plates only: 131 of 138 real test plates right (94.9%, interval 89.9 to 97.5%) |
 | E and H plates, two rows | Drawn in training; too few real ones to measure |
 | Pilot in shadow mode | Needs a site |

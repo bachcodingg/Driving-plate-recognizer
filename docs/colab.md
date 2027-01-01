@@ -10,7 +10,7 @@ Training fills the memory of the PC, so it runs on Colab. The PC is only for edi
 4. **Runtime > Change runtime type > T4 GPU**.
 5. Leave the job on `check` and choose **Runtime > Run all**. Allow access to Drive.
 
-At the end `check` says "Setup works" and how many hours the reader training takes on that machine.
+At the end `check` says "Setup works" and how many hours the reader training takes on that machine. First result on free Colab, 2027-01-01: about 0.7 seconds per step, so about 3 hours for `reader-de` and 45 minutes for `finetune-de`, plus downloads and measuring.
 
 ## Every time
 
@@ -34,7 +34,7 @@ A finished training never replaces a model by itself. Compare first (`measure-de
 
 | Week | Work | On Colab | From you |
 |---|---|---|---|
-| 9 | Connect the detector and "no plate" to the gate, for Germany only | `check`, then `china` | Set up Drive |
+| 9 (code done) | Connect the detector and "no plate" to the gate, for Germany only | `check`, then `china` | Set up Drive |
 | 10 to 11 | Find harder German plates: dark, dirty, tilted, seasonal. Label them as `train`, `dev` and `final` | none | A person checks the labels |
 | 12 | Train the detector again with what week 9 showed | `detector`, `measure-de`, `keep` | |
 | 13 | Train the reader with real plates | `finetune-de`, `keep` | |

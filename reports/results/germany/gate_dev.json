@@ -1,0 +1,17 @@
+{
+  "release": "0.1.0-preview",
+  "detector_min_score": 0.53,
+  "views": 5,
+  "photos": 60,
+  "another plate than the labelled one": 3,
+  "decision REVIEW": 60,
+  "labelled plate, read right": 55,
+  "labelled plate, read wrong": 2,
+  "several plates": 5,
+  "median_ms": 423.8,
+  "plates painted over": {
+    "photos": 60,
+    "painted plate still taken for a plate": 3,
+    "read as a registered plate": 0
+  }
+}
